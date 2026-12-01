@@ -122,7 +122,7 @@ struct TransactionSplitView: View {
                 return false
             }
         }
-        if let sub = selectedSubcategory, snap.effectiveSubcategory != sub { return false }
+        if let sub = selectedSubcategory, !sub.matches(snap.effectiveSubcategory) { return false }
         if !snap.matches(searchText: searchText) { return false }
         return true
     }
@@ -574,6 +574,11 @@ struct TransactionSplitView: View {
                                 selectedCategory = CategoryID(rawValue: cat.id)
                                 selectedSubcategory = SubcategoryID(rawValue: sub.id)
                             }
+                        }
+                        // `.unassigned` is shared by every category, so the checkmark also checks the category.
+                        checkmarkRow("No Subcategory", isSelected: selectedCategory == CategoryID(rawValue: cat.id) && selectedSubcategory == .unassigned) {
+                            selectedCategory = CategoryID(rawValue: cat.id)
+                            selectedSubcategory = .unassigned
                         }
                     } label: {
                         categoryLabel(cat)

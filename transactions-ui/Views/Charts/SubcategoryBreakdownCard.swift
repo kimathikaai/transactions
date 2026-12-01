@@ -9,9 +9,9 @@ import SwiftUI
 struct SubcategoryBreakdownCard: View {
     @Environment(AppViewModel.self) private var vm
 
-    /// One subcategory's slice of the total. `id == nil` collects rows with no subcategory.
+    /// One subcategory's slice of the total. `.unassigned` collects rows with no subcategory.
     struct SubcategorySlice: Identifiable {
-        let id: SubcategoryID?
+        let id: SubcategoryID
         let amount: Double
         /// Fraction of the total, 0...1.
         let share: Double
@@ -36,14 +36,14 @@ struct SubcategoryBreakdownCard: View {
     // MARK: - Aggregation
 
     /// Groups rows of `type` by subcategory, descending by amount. Ties sort by id so colours
-    /// don't flicker between renders, with the no-subcategory bucket after any real id.
+    /// don't flicker between renders, with the unassigned bucket after any real id.
     static func breakdown(from snapshots: [TransactionSnapshot], type: TransactionType) -> (slices: [SubcategorySlice], total: Double) {
-        var amountBySubcategory: [SubcategoryID?: Double] = [:]
+        var amountBySubcategory: [SubcategoryID: Double] = [:]
         var total: Double = 0
 
         for snap in snapshots where snap.effectiveType == type {
             let amount = abs(snap.effectiveAmount)
-            amountBySubcategory[snap.effectiveSubcategory, default: 0] += amount
+            amountBySubcategory[snap.effectiveSubcategory ?? .unassigned, default: 0] += amount
             total += amount
         }
 
@@ -52,11 +52,8 @@ struct SubcategoryBreakdownCard: View {
         let slices = amountBySubcategory
             .sorted { lhs, rhs in
                 if lhs.value != rhs.value { return lhs.value > rhs.value }
-                switch (lhs.key, rhs.key) {
-                case let (l?, r?): return l.rawValue < r.rawValue
-                case (_?, nil): return true
-                default: return false
-                }
+                if (lhs.key == .unassigned) != (rhs.key == .unassigned) { return rhs.key == .unassigned }
+                return lhs.key.rawValue < rhs.key.rawValue
             }
             .map { SubcategorySlice(id: $0.key, amount: $0.value, share: $0.value / total) }
 
@@ -71,11 +68,11 @@ struct SubcategoryBreakdownCard: View {
         return (0..<count).map { Double($0) / Double(count - 1) }
     }
 
-    /// Gradient fraction for each slice in rank order. The no-subcategory slice gets `nil`
+    /// Gradient fraction for each slice in rank order. The unassigned slice gets `nil`
     /// (it's drawn grey) and doesn't take a position, so the others keep their spacing.
     static func colorPositions(for slices: [SubcategorySlice]) -> [Double?] {
-        var positions = gradientPositions(count: slices.filter { $0.id != nil }.count).makeIterator()
-        return slices.map { $0.id == nil ? nil : positions.next() }
+        var positions = gradientPositions(count: slices.filter { $0.id != .unassigned }.count).makeIterator()
+        return slices.map { $0.id == .unassigned ? nil : positions.next() }
     }
 
     // MARK: - Body
@@ -94,8 +91,7 @@ struct SubcategoryBreakdownCard: View {
                 )
             },
             accessibilityLabel: "\(type == .income ? "Income" : "Expense") breakdown by subcategory",
-            // No filter value means "rows without a subcategory", so that slice ignores taps.
-            onSelect: { id in if let id { onSelectSubcategory(id) } }
+            onSelect: onSelectSubcategory
         )
     }
 
@@ -106,13 +102,13 @@ struct SubcategoryBreakdownCard: View {
         return Self.gradientStart.mix(with: Self.gradientEnd, by: position)
     }
 
-    private func name(for id: SubcategoryID?) -> String {
-        guard let id else { return "No subcategory" }
+    private func name(for id: SubcategoryID) -> String {
+        if id == .unassigned { return "No subcategory" }
         return vm.subcategory(id: id)?.displayName ?? id.rawValue
     }
 
-    private func symbol(for id: SubcategoryID?) -> String {
-        guard let id else { return Self.fallbackSymbol }
+    private func symbol(for id: SubcategoryID) -> String {
+        if id == .unassigned { return Self.fallbackSymbol }
         return vm.subcategory(id: id)?.symbol ?? Self.fallbackSymbol
     }
 }
