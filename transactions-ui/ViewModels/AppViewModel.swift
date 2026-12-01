@@ -1438,7 +1438,7 @@ final class AppViewModel {
     // MARK: - Category mutations
 
     @discardableResult
-    func addCategory(_ draft: CategoryDraft) -> Bool {
+    func addCategory(_ draft: CategoryDraft, id: String = CategoryFactory.newID()) -> Bool {
         // Normalize whitespace on the display name at the mutation entry point.
         var draft = draft
         draft.displayName = draft.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1472,7 +1472,7 @@ final class AppViewModel {
             }
         }
         do {
-            try categoryStore.upsert(draft.materialize())
+            try categoryStore.upsert(draft.materialize(id: id))
             categories = categoryStore.categories
             parseAllTransactions()
             refreshDerivedState()
@@ -1482,6 +1482,28 @@ final class AppViewModel {
             lastSaveError = error
             return false
         }
+    }
+
+    /// Creates a leaf under `rootID` that copies the root's colour, symbol and type, with no
+    /// patterns (it never auto-matches). Goes through `addCategory`, so its checks and save apply.
+    /// Returns the new id, or nil with `lastSaveError` set.
+    @discardableResult
+    func addSubcategory(named name: String, under rootID: CategoryID) -> SubcategoryID? {
+        guard let parent = categories.first(where: { $0.id == rootID.rawValue }) else {
+            lastSaveError = NSError(domain: "Categories", code: 12,
+                userInfo: [NSLocalizedDescriptionKey: "parent \(rootID.rawValue) not found"])
+            return nil
+        }
+        guard parent.isRoot else {
+            lastSaveError = NSError(domain: "Categories", code: 13,
+                userInfo: [NSLocalizedDescriptionKey: "parent must itself be a root"])
+            return nil
+        }
+        let draft = CategoryDraft(displayName: name, parent: parent.id, color: parent.color,
+                                  symbol: parent.symbol, transactionType: parent.transactionType,
+                                  patterns: [])
+        let id = CategoryFactory.newID()
+        return addCategory(draft, id: id) ? SubcategoryID(rawValue: id) : nil
     }
 
     @discardableResult
