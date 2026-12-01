@@ -60,14 +60,14 @@ struct SubcategoryBreakdownTests {
         #expect(result.slices.map(\.amount) == [80, 20])
     }
 
-    @Test("Rows without a subcategory form their own nil slice")
-    func nilSubcategoryBecomesOwnSlice() {
+    @Test("Rows without a subcategory land in the unassigned slice")
+    func nilSubcategoryBecomesUnassignedSlice() {
         let result = SubcategoryBreakdownCard.breakdown(from: [
             snapshot(amount: -10, subcategory: nil),
         ], type: .expense)
 
         #expect(result.slices.count == 1)
-        #expect(result.slices[0].id == nil)
+        #expect(result.slices[0].id == .unassigned)
         #expect(result.slices[0].amount == 10)
     }
 
@@ -94,14 +94,14 @@ struct SubcategoryBreakdownTests {
         #expect(result.slices.map(\.id) == [furn, rent, util])
     }
 
-    @Test("The nil slice sorts after a real subcategory on a tie")
-    func nilSortsAfterRealIDOnTie() {
+    @Test("The unassigned slice sorts after a real subcategory on a tie")
+    func unassignedSortsAfterRealIDOnTie() {
         let result = SubcategoryBreakdownCard.breakdown(from: [
             snapshot(amount: -10, subcategory: nil),
             snapshot(amount: -10, subcategory: rent),
         ], type: .expense)
 
-        #expect(result.slices.map(\.id) == [rent, nil])
+        #expect(result.slices.map(\.id) == [rent, .unassigned])
     }
 
     // MARK: - Gradient
@@ -117,10 +117,25 @@ struct SubcategoryBreakdownTests {
     func noSubcategoryExcludedFromGradient() {
         let slices = [
             SubcategoryBreakdownCard.SubcategorySlice(id: rent, amount: 30, share: 0.5),
-            SubcategoryBreakdownCard.SubcategorySlice(id: nil, amount: 20, share: 0.3),
+            SubcategoryBreakdownCard.SubcategorySlice(id: .unassigned, amount: 20, share: 0.3),
             SubcategoryBreakdownCard.SubcategorySlice(id: util, amount: 10, share: 0.2),
         ]
 
         #expect(SubcategoryBreakdownCard.colorPositions(for: slices) == [0, nil, 1])
+    }
+
+    // MARK: - Filter matching
+
+    @Test("A real subcategory filter matches only that subcategory")
+    func realFilterMatchesOnlyItself() {
+        #expect(rent.matches(rent))
+        #expect(!rent.matches(util))
+        #expect(!rent.matches(nil))
+    }
+
+    @Test("The unassigned filter matches only rows with no subcategory")
+    func unassignedFilterMatchesOnlyNil() {
+        #expect(SubcategoryID.unassigned.matches(nil))
+        #expect(!SubcategoryID.unassigned.matches(rent))
     }
 }
