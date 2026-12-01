@@ -132,11 +132,11 @@ struct CategoryBreakdownTests {
             CategoryBreakdownCard.CategorySlice(
                 id: CategoryID(rawValue: "c\($0)"), amount: Double(14 - $0), share: 0)
         }
-        let cols = CategoryBreakdownCard.columnChunks(slices, rowsPerColumn: 3)
+        let cols = BreakdownLayout.columnChunks(slices, rowsPerColumn: 3)
 
         #expect(cols.map(\.count) == [3, 3, 3, 3, 2])              // 14 → 3 / 3 / 3 / 3 / 2
         #expect(cols[0].first?.id == CategoryID(rawValue: "c0"))   // rank 1 tops column 1
         #expect(cols[1].first?.id == CategoryID(rawValue: "c3"))   // column 2 continues rank
-        #expect(CategoryBreakdownCard.columnChunks([], rowsPerColumn: 3).isEmpty)
+        #expect(BreakdownLayout.columnChunks([], rowsPerColumn: 3).isEmpty)
     }
 }
