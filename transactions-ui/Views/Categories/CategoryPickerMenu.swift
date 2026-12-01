@@ -122,8 +122,8 @@ struct CategoryPickerMenu: View {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(.red)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+                    // Wrap rather than truncate: the owner at the end is the useful part.
+                    .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()

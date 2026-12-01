@@ -228,4 +228,23 @@ struct CategoryFollowsRulesTests {
         let stored = try #require(try persistedEdit(dir, tx.contentHash))
         #expect(stored.transactionType == .expense)
     }
+
+    // MARK: - Inline new subcategory
+
+    /// The modal's flow: create a leaf (which reparses everything), then save it on a
+    /// transaction captured before the create. The leaf has no patterns, so it must not be
+    /// minimized away as "the rules' pick".
+    @Test func newSubcategoryIsSavedOnTransactionCapturedBeforeCreate() throws {
+        let dir = TempDataDirectory()
+        try seedCategories(dir)
+        let vm = makeVM(dir: dir)
+        let tx = ruleCategorizedExpense()
+        let food = CategoryID(rawValue: "cat_food")
+        let snacks = try #require(vm.addSubcategory(named: "Snacks", under: food))
+
+        #expect(vm.updateClassification(for: tx, type: .expense, category: food, subcategory: snacks))
+        let stored = try #require(try persistedEdit(dir, tx.contentHash))
+        #expect(stored.category == food)
+        #expect(stored.subcategory == snacks)
+    }
 }
