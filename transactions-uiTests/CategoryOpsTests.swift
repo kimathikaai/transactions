@@ -191,4 +191,61 @@ struct CategoryOpsTests {
         #expect(ok == false)
         #expect(vm.categories.isEmpty)
     }
+
+    // MARK: - addSubcategory
+
+    @Test("addSubcategory copies the parent's look and type and returns the new id")
+    func addSubcategoryCopiesParentAndReturnsID() throws {
+        let dir = TempDataDirectory()
+        defer { dir.cleanup() }
+        let vm = try makeVM(dir: dir, seed: [root("cat_home", "Home")])
+        let id = try #require(vm.addSubcategory(named: "Rent", under: CategoryID(rawValue: "cat_home")))
+        let created = try #require(vm.subcategory(id: id))
+        #expect(created.displayName == "Rent")
+        #expect(created.parent == "cat_home")
+        #expect(created.color == "#000")
+        #expect(created.symbol == "folder")
+        #expect(created.transactionType == .expense)
+        #expect(created.patterns.isEmpty)
+    }
+
+    @Test("addSubcategory persists to categories.json")
+    func addSubcategoryPersists() throws {
+        let dir = TempDataDirectory()
+        defer { dir.cleanup() }
+        let vm = try makeVM(dir: dir, seed: [root("cat_home", "Home")])
+        #expect(vm.addSubcategory(named: "Rent", under: CategoryID(rawValue: "cat_home")) != nil)
+
+        // Fresh store over the same file (makeVM would overwrite the seed).
+        let reloaded = CategoryStore(fileURL: dir.file("categories.json"))
+        try reloaded.load()
+        #expect(reloaded.categories.contains { $0.displayName == "Rent" && $0.parent == "cat_home" })
+    }
+
+    @Test("addSubcategory rejects a missing root")
+    func addSubcategoryRejectsMissingRoot() throws {
+        let dir = TempDataDirectory()
+        defer { dir.cleanup() }
+        let vm = try makeVM(dir: dir, seed: [root("cat_home", "Home")])
+        #expect(vm.addSubcategory(named: "X", under: CategoryID(rawValue: "cat_nope")) == nil)
+        #expect(vm.lastSaveError != nil)
+    }
+
+    @Test("addSubcategory refuses a leaf as the parent")
+    func addSubcategoryRejectsLeafParent() throws {
+        let dir = TempDataDirectory()
+        defer { dir.cleanup() }
+        let vm = try makeVM(dir: dir, seed: [root("cat_home", "Home"), leaf("cat_rent", "Rent", "cat_home")])
+        #expect(vm.addSubcategory(named: "Deposit", under: CategoryID(rawValue: "cat_rent")) == nil)
+        #expect(vm.categories.count == 2)
+    }
+
+    @Test("addSubcategory rejects a name already in use")
+    func addSubcategoryRejectsDuplicateName() throws {
+        let dir = TempDataDirectory()
+        defer { dir.cleanup() }
+        let vm = try makeVM(dir: dir, seed: [root("cat_home", "Home")])
+        #expect(vm.addSubcategory(named: "Home", under: CategoryID(rawValue: "cat_home")) == nil)
+        #expect(vm.categories.count == 1)
+    }
 }
