@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// A single hierarchical menu that drives both a transaction's category and its
-/// subcategory. Root categories sit at the top level (alphabetical), and each
-/// root with leaves opens a submenu (also alphabetical) whose first entry
-/// re-selects the bare category with no subcategory. A plain `Menu` is used
+/// subcategory. Root categories sit at the top level (alphabetical), and every
+/// root opens a submenu: the bare category first, then its leaves (alphabetical),
+/// then "New Subcategory…", which opens a small popover to create a leaf and pick it.
+/// A plain `Menu` is used
 /// instead of a nested `Picker` because SwiftUI does not surface a selection made
 /// inside a nested picker on the collapsed row.
 ///
@@ -21,6 +22,13 @@ struct CategoryPickerMenu: View {
     @Binding var selectedCategory: CategoryID?
     @Binding var selectedSubcategory: SubcategoryID?
 
+    /// Root the New Subcategory popover is creating under; non-nil while it's shown.
+    @State private var newSubcategoryParent: CategoryID?
+    @State private var newSubcategoryName = ""
+    /// Save failure from `addSubcategory`, shown in the popover (which stays open).
+    @State private var newSubcategoryError: String?
+    @FocusState private var isNameFieldFocused: Bool
+
     var body: some View {
         LabeledContent("Category") {
             if isTransfer {
@@ -37,6 +45,10 @@ struct CategoryPickerMenu: View {
                     Text(categorySelectionLabel)
                 }
                 .fixedSize()
+                // Anchored to the row: a popover can't anchor to a menu item.
+                .popover(isPresented: isNewSubcategoryPresented, arrowEdge: .bottom) {
+                    newSubcategoryPopover
+                }
             }
         }
         .font(.callout)
@@ -46,19 +58,15 @@ struct CategoryPickerMenu: View {
         transactionType == .transfer_in || transactionType == .transfer_out
     }
 
-    /// One top-level menu entry per root category. Roots with no leaves are a plain
-    /// selectable button; roots with leaves become a submenu (nested `Menu`) whose
-    /// first entry re-selects the bare category with no subcategory.
-    @ViewBuilder
+    /// One top-level submenu per root category (leafless roots too, so every root
+    /// offers "New Subcategory…"). The first entry re-selects the bare category.
     private func categoryMenuItem(for root: Category) -> some View {
         let rootID = CategoryID(rawValue: root.id)
         let leaves = viewModel.leafCategories(under: root.id)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
-        if leaves.isEmpty {
+        return Menu {
             categoryButton(title: root.displayName, symbol: root.symbol, choice: .category(rootID))
-        } else {
-            Menu {
-                categoryButton(title: root.displayName, symbol: root.symbol, choice: .category(rootID))
+            if !leaves.isEmpty {
                 Divider()
                 ForEach(leaves, id: \.id) { leaf in
                     categoryButton(
@@ -67,10 +75,81 @@ struct CategoryPickerMenu: View {
                         choice: .subcategory(root: rootID, leaf: SubcategoryID(rawValue: leaf.id))
                     )
                 }
-            } label: {
-                Label(root.displayName, systemImage: root.symbol)
+            }
+            Divider()
+            Button("New Subcategory…") {
+                newSubcategoryName = ""
+                newSubcategoryError = nil
+                newSubcategoryParent = rootID
+            }
+        } label: {
+            Label(root.displayName, systemImage: root.symbol)
+        }
+    }
+
+    // MARK: - New Subcategory popover
+
+    private var isNewSubcategoryPresented: Binding<Bool> {
+        Binding(
+            get: { newSubcategoryParent != nil },
+            set: { if !$0 { newSubcategoryParent = nil } }
+        )
+    }
+
+    /// Existing category/subcategory already using the typed name (case-insensitive).
+    private var nameConflict: Category? {
+        CategoryNameCheck.conflict(for: newSubcategoryName, in: viewModel.categories)
+    }
+
+    private var canCommitNewSubcategory: Bool {
+        !newSubcategoryName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && nameConflict == nil
+    }
+
+    private var newSubcategoryPopover: some View {
+        let parentName = newSubcategoryParent.flatMap { viewModel.category(id: $0)?.displayName } ?? ""
+        let message = nameConflict.map { CategoryNameCheck.conflictMessage(for: $0, in: viewModel.categories) }
+            ?? newSubcategoryError
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("New subcategory in \(parentName)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("Name", text: $newSubcategoryName)
+                .textFieldStyle(.roundedBorder)
+                .focused($isNameFieldFocused)
+                .onSubmit(commitNewSubcategory)
+                .onChange(of: newSubcategoryName) { newSubcategoryError = nil }
+            if let message {
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { newSubcategoryParent = nil }
+                    .keyboardShortcut(.cancelAction)
+                Button("Add", action: commitNewSubcategory)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canCommitNewSubcategory)
             }
         }
+        .padding(12)
+        .frame(width: 260)
+        .onAppear { isNameFieldFocused = true }
+    }
+
+    /// Shared by Add and Return: creates the leaf and selects it, which `CategorySection`
+    /// saves through its existing `onChange`. Keeps the popover open on failure.
+    private func commitNewSubcategory() {
+        guard canCommitNewSubcategory, let parent = newSubcategoryParent else { return }
+        guard let id = viewModel.addSubcategory(named: newSubcategoryName, under: parent) else {
+            newSubcategoryError = viewModel.lastSaveError?.localizedDescription ?? "Couldn't save the subcategory"
+            return
+        }
+        selectedCategory = parent
+        selectedSubcategory = id
+        newSubcategoryParent = nil
     }
 
     /// A selectable menu row that sets the combined choice and shows a leading
