@@ -184,6 +184,12 @@ struct TransactionSplitView: View {
         selectedSubcategory = nil           // mirror the Menu; avoid stale sub-filter
     }
 
+    /// Tap handler for the drilled-down subcategory card: toggles the subcategory filter
+    /// (tapping the active one clears it, bringing its siblings back). The category stays.
+    private func selectSubcategory(_ tapped: SubcategoryID) {
+        selectedSubcategory = selectedSubcategory == tapped ? nil : tapped
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             HStack(alignment: .top, spacing: 12) {
@@ -258,7 +264,21 @@ struct TransactionSplitView: View {
 
     // MARK: - Sections
 
+    /// Filtered to a real category → that category's subcategories; otherwise root categories.
+    @ViewBuilder
     private func breakdown(_ type: TransactionType) -> some View {
+        if selectedCategory != nil, selectedCategory != .uncategorized {
+            SubcategoryBreakdownCard(
+                snapshots: cachedTransactions,
+                type: type,
+                onSelectSubcategory: selectSubcategory
+            )
+        } else {
+            categoryBreakdown(type)
+        }
+    }
+
+    private func categoryBreakdown(_ type: TransactionType) -> some View {
         CategoryBreakdownCard(
             snapshots: cachedTransactions,
             type: type,
