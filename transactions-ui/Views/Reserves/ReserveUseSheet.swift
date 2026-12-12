@@ -72,7 +72,7 @@ struct ReserveUseSheet: View {
     private var validationMessage: String? {
         guard hasTransaction else { return nil }
         if isAlreadyLinked { return "This transaction is already used" }
-        if useAmount > available {
+        if !fits(useAmount, within: available) {
             return "Only \(available.formatted(.cad)) held (requested \(useAmount.formatted(.cad)))"
         }
         return nil
@@ -80,7 +80,7 @@ struct ReserveUseSheet: View {
 
     private var canSubmit: Bool {
         guard hasTransaction, useAmount > 0 else { return false }
-        return !isAlreadyLinked && useAmount <= available
+        return !isAlreadyLinked && fits(useAmount, within: available)
     }
 
     // MARK: - Cards

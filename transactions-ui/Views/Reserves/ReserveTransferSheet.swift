@@ -62,7 +62,7 @@ struct ReserveTransferSheet: View {
     }
 
     private var canSubmit: Bool {
-        transferAmount > 0 && transferAmount <= available
+        transferAmount > 0 && fits(transferAmount, within: available)
     }
 
     // MARK: - Cards

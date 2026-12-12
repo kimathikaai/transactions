@@ -441,6 +441,17 @@ struct AppViewModelTests {
         }
     }
 
+    @Test("releasing exactly the held amount succeeds despite float drift")
+    func releaseExactHeldDespiteFloatDrift() throws {
+        let dir = TempDataDirectory()
+        let (vm, reserve) = makePoolVM(dir: dir, balances: [("Savings", 1_000)])
+        try vm.claim(amount: 100.10, to: reserve)
+        try vm.claim(amount: 200.20, to: reserve)
+
+        try vm.release(amount: 300.30, from: reserve)
+        #expect(vm.heldByReserve[reserve.id] == nil)
+    }
+
     @Test("load drops held amounts for a missing reserve with a warning")
     func loadDropsHeldForMissingReserve() throws {
         let dir = TempDataDirectory()

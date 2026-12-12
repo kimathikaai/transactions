@@ -88,4 +88,24 @@ struct ReserveReservoirTests {
     @Test func heldIsZeroWhenAbsent() {
         #expect(held(of: UUID(), in: [UUID(): 100]) == 0)
     }
+
+    // MARK: - Headroom tolerance
+
+    @Test func fitsAcceptsExactSumDespiteFloatDrift() {
+        #expect(fits(300.30, within: 100.10 + 200.20))
+    }
+
+    @Test func fitsRejectsMoreThanACentOver() {
+        #expect(!fits(300.32, within: 300.30))
+    }
+
+    // MARK: - Over-reservation
+
+    @Test func summaryIsOverReservedWhenUnreservedIsNegative() {
+        #expect(ReservoirSummary(balance: 1_000, reserved: 1_200, unreserved: -200).isOverReserved)
+    }
+
+    @Test func summaryIsNotOverReservedAtZeroFree() {
+        #expect(!ReservoirSummary(balance: 1_000, reserved: 1_000, unreserved: 0).isOverReserved)
+    }
 }

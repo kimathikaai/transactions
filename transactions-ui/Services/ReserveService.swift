@@ -49,7 +49,7 @@ struct ReserveService {
         transactionContentHash: String? = nil
     ) throws {
         guard amount > 0 else { throw ReserveError.invalidAmount }
-        guard amount <= freeAvailable else {
+        guard fits(amount, within: freeAvailable) else {
             throw ReserveError.insufficientFree(requested: amount, available: freeAvailable)
         }
         try eventStore.append(ReserveEvent(
@@ -69,7 +69,7 @@ struct ReserveService {
         transactionContentHash: String? = nil
     ) throws {
         guard amount > 0 else { throw ReserveError.invalidAmount }
-        guard amount <= available else {
+        guard fits(amount, within: available) else {
             throw ReserveError.insufficientReservation(
                 reserveID: reserve.id, requested: amount, available: available
             )
@@ -97,7 +97,7 @@ struct ReserveService {
         guard !alreadyLinked else {
             throw ReserveError.transactionAlreadyLinked(contentHash: transactionContentHash)
         }
-        guard amount <= available else {
+        guard fits(amount, within: available) else {
             throw ReserveError.insufficientReservation(
                 reserveID: reserve.id, requested: amount, available: available
             )

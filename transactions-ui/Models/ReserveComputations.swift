@@ -19,6 +19,16 @@ func netBalance(of account: Account, transactions: [Transaction]) -> Double {
         .reduce(0) { $0 + $1.effectiveAmount }
 }
 
+// MARK: - Headroom
+
+/// Whether `amount` fits within `available`, to the cent. Sums of decimal
+/// amounts drift (100.10 + 200.20 = 300.29999…), so an exact `<=` would refuse
+/// moving exactly the amount the UI shows. Shared by the service guards and
+/// the sheets' submit gates so both agree.
+func fits(_ amount: Double, within available: Double) -> Bool {
+    amount <= available + 0.005
+}
+
 // MARK: - Reserve computations (over the held-by-reserve map)
 
 /// Amount currently *held* (still reserved, not yet spent) by this reserve:

@@ -2,6 +2,8 @@ import SwiftUI
 
 /// Reservoir card: a vertical split bar (reserved on top, unreserved below) beside the
 /// Reserved and Unreserved totals, each pinned level with the end of its bar segment.
+/// When more is held than the pool contains, the second stat becomes a red
+/// "Over-reserved" amount.
 struct SummaryContent: View {
     let summary: ReservoirSummary
 
@@ -18,7 +20,8 @@ struct SummaryContent: View {
     }
 
     private var unreservedText: String {
-        summary.unreserved.formatted(.cadWhole)
+        // Over-reserved shows the shortfall as a positive amount under its own label.
+        (summary.isOverReserved ? abs(summary.unreserved) : summary.unreserved).formatted(.cadWhole)
     }
 
     var body: some View {
@@ -28,7 +31,9 @@ struct SummaryContent: View {
             VStack(alignment: .leading, spacing: 0) {
                 stat(label: "Reserved", amount: reservedText, color: .reserved)
                 Spacer(minLength: 4)
-                stat(label: "Unreserved", amount: unreservedText, color: .unreserved)
+                stat(label: summary.isOverReserved ? "Over-reserved" : "Unreserved",
+                     amount: unreservedText,
+                     color: summary.isOverReserved ? .red : .unreserved)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -66,6 +71,17 @@ struct SummaryContent: View {
     SectionContainer(title: "Reservoir") {
         SummaryContent(
             summary: ReservoirSummary(balance: 44_400, reserved: 19_750, unreserved: 24_650)
+        )
+        .frame(height: 100)
+    }
+    .frame(width: 240)
+    .padding(20)
+}
+
+#Preview("Over-reserved") {
+    SectionContainer(title: "Reservoir") {
+        SummaryContent(
+            summary: ReservoirSummary(balance: 9_800, reserved: 10_000, unreserved: -200)
         )
         .frame(height: 100)
     }

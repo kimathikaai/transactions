@@ -178,14 +178,14 @@ struct ReserveActivitySection: View {
     }
 
     private var validationMessage: String? {
-        guard let headroom, submitAmount > headroom else { return nil }
+        guard let headroom, !fits(submitAmount, within: headroom) else { return nil }
         let place = action == .add ? "free" : "held"
         return "Only \(headroom.formatted(.cad)) \(place) (needs \(submitAmount.formatted(.cad)))"
     }
 
     private var canSubmit: Bool {
         guard let headroom else { return false }
-        return submitAmount > 0 && submitAmount <= headroom
+        return submitAmount > 0 && fits(submitAmount, within: headroom)
     }
 
     private var form: some View {

@@ -31,6 +31,9 @@ struct ReservoirSummary: Sendable {
     let unreserved: Double
 
     static let zero = ReservoirSummary(balance: 0, reserved: 0, unreserved: 0)
+
+    /// More is held across reserves than the pool's balance.
+    var isOverReserved: Bool { unreserved < -0.005 }
 }
 
 /// Plain-value snapshot of a `Transaction` — precomputes the fields the
