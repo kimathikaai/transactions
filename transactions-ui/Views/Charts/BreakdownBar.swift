@@ -9,6 +9,20 @@ struct BreakdownSlice<ID: Hashable>: Identifiable {
     let color: Color
     let name: String
     let symbol: String
+    /// Listed in the legend but given no bar segment (e.g. a negative balance that
+    /// can't be drawn as a proportion). Its amount takes `color` and its percent is blank.
+    let isLegendOnly: Bool
+
+    init(id: ID, amount: Double, share: Double, color: Color, name: String, symbol: String,
+         isLegendOnly: Bool = false) {
+        self.id = id
+        self.amount = amount
+        self.share = share
+        self.color = color
+        self.name = name
+        self.symbol = symbol
+        self.isLegendOnly = isLegendOnly
+    }
 }
 
 /// Layout helpers shared by the breakdown cards.
@@ -30,8 +44,11 @@ enum BreakdownLayout {
 struct BreakdownBar<ID: Hashable>: View {
     private let slices: [BreakdownSlice<ID>]
     private let accessibilityLabel: String
-    /// Reports the tapped slice to the caller, which owns what a tap means.
-    private let onSelect: (ID) -> Void
+    /// Shown in place of the bar and legend when there are no slices.
+    private let emptyMessage: String
+    /// Reports the tapped slice to the caller, which owns what a tap means. When nil,
+    /// slices aren't tappable and show no link pointer.
+    private let onSelect: ((ID) -> Void)?
 
     /// Slice currently hovered (via bar segment or legend row); drives the linked
     /// cross-highlight — greys the matching legend row and dims the other bar segments.
@@ -52,10 +69,17 @@ struct BreakdownBar<ID: Hashable>: View {
 
     private let contentSpacing: CGFloat = 10
 
-    init(slices: [BreakdownSlice<ID>], accessibilityLabel: String, onSelect: @escaping (ID) -> Void) {
+    init(slices: [BreakdownSlice<ID>], accessibilityLabel: String, emptyMessage: String = "No transactions",
+         onSelect: ((ID) -> Void)? = nil) {
         self.slices = slices
         self.accessibilityLabel = accessibilityLabel
+        self.emptyMessage = emptyMessage
         self.onSelect = onSelect
+    }
+
+    /// Slices that get a bar segment (legend-only slices are skipped).
+    private var barSlices: [BreakdownSlice<ID>] {
+        slices.filter { !$0.isLegendOnly }
     }
 
     /// Constant legend height: exactly `legendRowsPerColumn` rows tall regardless of how many
@@ -80,7 +104,7 @@ struct BreakdownBar<ID: Hashable>: View {
                 legend
             }
         } else {
-            Text("No transactions")
+            Text(emptyMessage)
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
@@ -93,7 +117,7 @@ struct BreakdownBar<ID: Hashable>: View {
     private var bar: some View {
         GeometryReader { geo in
             HStack(spacing: segmentSpacing) {
-                ForEach(slices) { slice in
+                ForEach(barSlices) { slice in
                     Rectangle()
                         .fill(slice.color)
                         .frame(width: width(for: slice, in: geo.size.width))
@@ -104,8 +128,7 @@ struct BreakdownBar<ID: Hashable>: View {
                                 hoveredID = hovering ? slice.id : nil
                             }
                         }
-                        .onTapGesture { onSelect(slice.id) }
-                        .pointerStyle(.link)
+                        .selectable(slice.id, onSelect: onSelect)
                 }
             }
         }
@@ -117,7 +140,7 @@ struct BreakdownBar<ID: Hashable>: View {
     /// Reserves `minSegmentWidth` per slice plus the inter-segment spacing, then hands the
     /// remainder out by share — so the row never overflows its clip and drops the tail.
     private func width(for slice: BreakdownSlice<ID>, in totalWidth: CGFloat) -> CGFloat {
-        let count = CGFloat(slices.count)
+        let count = CGFloat(barSlices.count)
         let reserved = count * minSegmentWidth + max(0, count - 1) * segmentSpacing
         let distributable = max(0, totalWidth - reserved)
         return minSegmentWidth + slice.share * distributable
@@ -165,10 +188,9 @@ struct BreakdownBar<ID: Hashable>: View {
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
-            Text(slice.amount, format: .cadWhole)
-                .monospacedDigit()
+            legendAmount(slice)
                 .frame(width: amountRailWidth, alignment: .trailing)
-            Text("\(Int((slice.share * 100).rounded()))%")
+            Text(slice.isLegendOnly ? "" : "\(Int((slice.share * 100).rounded()))%")
                 .monospacedDigit()
                 .frame(width: percentRailWidth, alignment: .trailing)
         }
@@ -191,7 +213,54 @@ struct BreakdownBar<ID: Hashable>: View {
                 hoveredID = hovering ? slice.id : nil
             }
         }
-        .onTapGesture { onSelect(slice.id) }
-        .pointerStyle(.link)
+        .selectable(slice.id, onSelect: onSelect)
     }
+}
+
+// MARK: - Legend amount
+
+private extension BreakdownBar {
+    /// Legend-only slices show their amount in the slice colour; others inherit the
+    /// row's grey/primary hover style.
+    @ViewBuilder
+    func legendAmount(_ slice: BreakdownSlice<ID>) -> some View {
+        let text = Text(slice.amount, format: .cadWhole).monospacedDigit()
+        if slice.isLegendOnly {
+            text.foregroundStyle(slice.color)
+        } else {
+            text
+        }
+    }
+}
+
+private extension View {
+    /// Tap-to-select plus the link pointer, applied only when the bar has an `onSelect`.
+    @ViewBuilder
+    func selectable<ID>(_ id: ID, onSelect: ((ID) -> Void)?) -> some View {
+        if let onSelect {
+            onTapGesture { onSelect(id) }
+                .pointerStyle(.link)
+        } else {
+            self
+        }
+    }
+}
+
+// MARK: - Preview
+
+#Preview("Legend-only row") {
+    BreakdownBar(
+        slices: [
+            BreakdownSlice(id: "savings", amount: 7_000, share: 0.7, color: Color(hex: "#2F6FB0"),
+                           name: "Savings", symbol: "banknote"),
+            BreakdownSlice(id: "chequing", amount: 3_000, share: 0.3, color: Color(hex: "#BFD7EE"),
+                           name: "Chequing", symbol: "creditcard"),
+            BreakdownSlice(id: "overdraft", amount: -120, share: 0, color: .red,
+                           name: "Overdraft Line", symbol: "exclamationmark.triangle.fill", isLegendOnly: true),
+        ],
+        accessibilityLabel: "Preview breakdown",
+        emptyMessage: "No funds"
+    )
+    .frame(width: 650)
+    .padding(20)
 }
