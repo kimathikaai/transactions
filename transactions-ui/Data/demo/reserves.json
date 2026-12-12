@@ -78,5 +78,15 @@
     "sortOrder" : 7,
     "tagline" : "",
     "target" : 5000
+  },
+  {
+    "colorHex" : "#80b1d3",
+    "createdAt" : "2026-12-11T21:23:17Z",
+    "emoji" : "🪣",
+    "id" : "A088DAB3-EC30-4377-AC95-96CBD0FC3D31",
+    "name" : "Moving Out",
+    "sortOrder" : 8,
+    "tagline" : "Get my own place in 1 year",
+    "target" : 3000
   }
 ]
