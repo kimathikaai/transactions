@@ -15,7 +15,7 @@ struct ReservesPage: View {
         let action: ReserveMoneyAction
     }
 
-    /// Shared content height of the Reservoir and Sources cards; Sources scrolls if taller.
+    /// Shared content height of the Reservoir and Sources cards.
     /// Matches the Transactions tab's breakdown cards (`CategoryBreakdownCard`: 22pt bar +
     /// 10pt spacing + 66pt legend viewport) so both pages' top rows are the same height.
     private let reservoirCardHeight: CGFloat = 98
@@ -40,13 +40,11 @@ struct ReservesPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            // Sources (fills the rest) beside Reservoir in the shared right column, no rail gutter.
+            // Sources breakdown (fills the rest) beside Reservoir in the shared right column, no rail gutter.
             HStack(alignment: .top, spacing: 12) {
                 SectionContainer(title: "Sources") {
-                    ScrollView {
-                        SourcesContent(sources: viewModel.perSourceSummary)
-                    }
-                    .frame(height: reservoirCardHeight)
+                    SourcesContent(entries: viewModel.sourceBreakdown)
+                        .frame(height: reservoirCardHeight)
                 }
 
                 SectionContainer(title: "Reservoir") {

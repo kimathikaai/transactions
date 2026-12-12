@@ -321,6 +321,21 @@ struct AppViewModelTests {
 
     // MARK: - Reservoir / reservations
 
+    @Test("sourceBreakdown covers non-debt accounts only")
+    func sourceBreakdownCoversNonDebtAccountsOnly() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let uid = UUID().uuidString
+        _ = vm.createAccount(Account(id: UUID(), name: "Chequing", type: .chequing,
+                                     initialBalance: 1_000, csvFileName: "chq_\(uid).csv"))
+        _ = vm.createAccount(Account(id: UUID(), name: "Savings", type: .savings,
+                                     initialBalance: 5_000, csvFileName: "sav_\(uid).csv"))
+        _ = vm.createAccount(Account(id: UUID(), name: "Visa", type: .debt,
+                                     initialBalance: -300, csvFileName: "cc_\(uid).csv"))
+
+        #expect(vm.sourceBreakdown.map(\.account.name) == ["Savings", "Chequing"])
+    }
+
     @Test("reservoirSummary aggregates over reservoir-eligible accounts only")
     func reservoirSummaryAggregates() {
         let dir = TempDataDirectory()

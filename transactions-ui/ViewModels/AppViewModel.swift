@@ -457,6 +457,13 @@ final class AppViewModel {
         }
     }
 
+    /// Pool accounts by balance for the Reserves page Sources breakdown.
+    var sourceBreakdown: [SourceBreakdownEntry] {
+        transactions_ui.sourceBreakdown(reservoirSources.map {
+            (account: $0, balance: netBalance(of: $0, transactions: allTransactions))
+        })
+    }
+
     /// One display row per ledger event, resolved to reserve/source names and
     /// ordered newest-first, for the Reserves-page Activity table. Use rows
     /// additionally resolve their linked expense transaction (details + date) for
