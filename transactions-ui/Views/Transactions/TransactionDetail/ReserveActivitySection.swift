@@ -48,19 +48,18 @@ struct ReserveActivitySection: View {
             }
         }
 
-        /// "{verb} {source}" phrase for a linked capsule.
+        /// Verb for a linked capsule ("Allocated · +$X").
         var verb: String {
             switch self {
-            case .add:     return "Allocated from"
-            case .release: return "Released into"
-            case .use:     return "Used from"
+            case .add:     return "Allocated"
+            case .release: return "Released"
+            case .use:     return "Used"
             }
         }
     }
 
     @State private var action: Action = .add
     @State private var selectedReserveID: UUID?
-    @State private var selectedSourceID: UUID?
     @State private var enteredAmount: Double = 0
     @State private var note = ""
     @State private var errorMessage: String?
@@ -100,10 +99,6 @@ struct ReserveActivitySection: View {
         }
         .onAppear {
             action = defaultAction
-            // Convenience: auto-select the source when there's only one candidate.
-            if viewModel.reservoirSources.count == 1 {
-                selectedSourceID = viewModel.reservoirSources.first?.id
-            }
         }
         .onChange(of: availableActions) {
             if !availableActions.contains(action) { action = defaultAction }
@@ -128,7 +123,6 @@ struct ReserveActivitySection: View {
 
     private func linkedCapsule(_ event: ReserveEvent) -> some View {
         let reserve = viewModel.reserves.first { $0.id == event.reserveID }
-        let source = viewModel.accounts.first { $0.id == event.accountID }
         let kind = Action(event.type)
         let sign = kind == .add ? "+" : "-"
         return HStack(spacing: 12) {
@@ -137,7 +131,7 @@ struct ReserveActivitySection: View {
                     .font(.callout.weight(.semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                Text("\(kind.verb) \(source?.name ?? "—") · \(sign)\(event.amount.formatted(.cad))")
+                Text("\(kind.verb) · \(sign)\(event.amount.formatted(.cad))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -166,31 +160,26 @@ struct ReserveActivitySection: View {
         return viewModel.reserves.first { $0.id == selectedReserveID }
     }
 
-    private var source: Account? {
-        guard let selectedSourceID else { return nil }
-        return viewModel.reservoirSources.first { $0.id == selectedSourceID }
-    }
-
     /// Use always draws down the full expense; Add/Release use the typed amount.
     private var submitAmount: Double {
         action == .use ? abs(transaction.effectiveAmount) : enteredAmount
     }
 
-    /// Add: the source's free balance. Release/Use: what the reserve holds from
-    /// the source. Nil until both are chosen.
+    /// Add: the reservoir's free amount. Release/Use: what the reserve holds.
+    /// Nil until a reserve is chosen.
     private var headroom: Double? {
-        guard let reserve, let source else { return nil }
+        guard let reserve else { return nil }
         switch action {
         case .add:
-            return viewModel.perSourceSummary.first { $0.account.id == source.id }?.unreserved ?? 0
+            return viewModel.reservoirSummary.unreserved
         case .release, .use:
-            return amount(reserveID: reserve.id, accountID: source.id, in: viewModel.reservations)
+            return held(of: reserve.id, in: viewModel.heldByReserve)
         }
     }
 
     private var validationMessage: String? {
         guard let headroom, submitAmount > headroom else { return nil }
-        let place = action == .add ? "free" : "held there"
+        let place = action == .add ? "free" : "held"
         return "Only \(headroom.formatted(.cad)) \(place) (needs \(submitAmount.formatted(.cad)))"
     }
 
@@ -217,17 +206,9 @@ struct ReserveActivitySection: View {
             }
             .pickerStyle(.menu)
 
-            Picker("Source", selection: $selectedSourceID) {
-                Text("Select Source").tag(UUID?.none)
-                ForEach(viewModel.reservoirSources, id: \.id) { account in
-                    Label(account.name, systemImage: account.type.symbol).tag(UUID?.some(account.id))
-                }
-            }
-            .pickerStyle(.menu)
-
             if action == .use {
                 if let headroom {
-                    LabeledContent("Held there") {
+                    LabeledContent("Held") {
                         Text(headroom, format: .cad).monospacedDigit()
                     }
                 }
@@ -244,7 +225,7 @@ struct ReserveActivitySection: View {
                 if let headroom {
                     Text(action == .add
                          ? "\(headroom.formatted(.cad)) free to add"
-                         : "\(headroom.formatted(.cad)) held here")
+                         : "\(headroom.formatted(.cad)) held")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -274,23 +255,22 @@ struct ReserveActivitySection: View {
         .font(.callout)
         .onChange(of: action) { errorMessage = nil }
         .onChange(of: selectedReserveID) { errorMessage = nil }
-        .onChange(of: selectedSourceID) { errorMessage = nil }
     }
 
     private func submit() {
-        guard let reserve, let source else { return }
+        guard let reserve else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let noteValue = trimmed.isEmpty ? nil : trimmed
         do {
             switch action {
             case .add:
-                try viewModel.claim(amount: enteredAmount, from: source, to: reserve,
+                try viewModel.claim(amount: enteredAmount, to: reserve,
                                     note: noteValue, transactionContentHash: hash)
             case .release:
-                try viewModel.release(amount: enteredAmount, from: reserve, to: source,
+                try viewModel.release(amount: enteredAmount, from: reserve,
                                       note: noteValue, transactionContentHash: hash)
             case .use:
-                try viewModel.use(amount: submitAmount, from: source, on: reserve,
+                try viewModel.use(amount: submitAmount, on: reserve,
                                   transactionContentHash: hash, note: noteValue)
             }
             errorMessage = nil

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Owner of `categories.json`. Thin persistence wrapper following the same
-/// shape as `AccountStore` / `ReserveStore` / `ReservationStore`: mutate the
+/// shape as `AccountStore` / `ReserveStore`: mutate the
 /// in-memory array, then atomically rewrite the file. Op-level validation
 /// (uniqueness, parent-exists, transactionType-match) lives in
 /// `CategoryValidator` and is enforced by the caller — not here.

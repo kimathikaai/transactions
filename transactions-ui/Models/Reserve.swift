@@ -1,9 +1,9 @@
 import Foundation
 
 /// Value-type reserve record. Persisted as one element of `reserves.json`.
-/// Derived quantities (`total`, `progress`, `hasTarget`, `isAtTarget`,
-/// `reservation(from:)`, `amount(from:)`) live in `ReserveComputations.swift`
-/// and take an `[Reservation]` list as a parameter.
+/// Derived quantities (`held`, `progress`, `hasTarget`, `isAtTarget`, `filled`)
+/// live in `ReserveComputations.swift` and take the held-by-reserve map
+/// (folded from the event log) as a parameter.
 // Equality is synthesized full-struct (not id-only): SwiftUI's `ForEach`
 // compares elements with `==` to decide whether a row changed, so an id-only
 // `==` would make an edited reserve (same id) look unchanged and the list row

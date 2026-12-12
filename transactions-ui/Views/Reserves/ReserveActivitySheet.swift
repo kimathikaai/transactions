@@ -43,13 +43,12 @@ struct ReserveActivitySheet: View {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("preview-\(UUID())", isDirectory: true)
     let reserve = Reserve(name: "Vacation", emoji: "🏖️", colorHex: "", target: 5_000, tagline: "")
-    let accountID = UUID()
     let eventStore = ReserveEventStore(fileURL: dir.appendingPathComponent("reserveEvents.json"))
     try? eventStore.append(ReserveEvent(
-        reserveID: reserve.id, accountID: accountID, type: .allocation, amount: 1_240
+        reserveID: reserve.id, type: .allocation, amount: 1_240
     ))
     try? eventStore.append(ReserveEvent(
-        reserveID: reserve.id, accountID: accountID, type: .release, amount: 200
+        reserveID: reserve.id, type: .release, amount: 200
     ))
     let vm = AppViewModel(
         accountStore: AccountStore(fileURL: dir.appendingPathComponent("accounts.json")),

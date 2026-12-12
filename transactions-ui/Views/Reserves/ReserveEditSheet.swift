@@ -39,25 +39,10 @@ struct ReserveEditSheet: View {
     // Name, description, and target are mandatory; Save stays disabled until all are provided.
     private var canSave: Bool { !trimmedName.isEmpty && !trimmedTagline.isEmpty && target > 0 }
 
-    // Sources with an active (non-zero) allocation to this reserve, largest first.
-    // Empty in create mode — a reserve that doesn't exist yet has no reservations.
-    private var allocations: [(account: Account, amount: Double)] {
-        guard let reserve else { return [] }
-        var result: [(account: Account, amount: Double)] = []
-        for reservation in viewModel.reservations
-        where reservation.reserveID == reserve.id && reservation.amount != 0 {
-            if let account = viewModel.account(id: reservation.accountID) {
-                result.append((account: account, amount: reservation.amount))
-            }
-        }
-        return result.sorted { $0.amount > $1.amount }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             headerCard
             targetCard
-            sourcesSection
             footer
         }
         .padding(20)
@@ -70,14 +55,14 @@ struct ReserveEditSheet: View {
             titleVisibility: .visible
         ) {
             if let reserve {
-                Button("Delete reserve and release \(total(of: reserve.id, reservations: viewModel.reservations).formatted(.cad))", role: .destructive) {
+                Button("Delete reserve and release \(held(of: reserve.id, in: viewModel.heldByReserve).formatted(.cad))", role: .destructive) {
                     viewModel.deleteReserve(id: reserve.id)
                     dismiss()
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("All reservations will be released back to their source accounts.")
+            Text("The held amount will be released back to the reservoir.")
         }
     }
 
@@ -126,40 +111,6 @@ struct ReserveEditSheet: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.regularMaterial)
         )
-    }
-
-    // Read-only strip of the sources currently allocating to this reserve.
-    // Under a bare divider; wraps to as many rows as needed.
-    private var sourcesSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Divider()
-
-            if allocations.isEmpty {
-                Text("No allocations yet")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                FlowLayout {
-                    ForEach(allocations, id: \.account.id) { allocation in
-                        pill(name: allocation.account.name, amount: allocation.amount)
-                    }
-                }
-            }
-        }
-    }
-
-    private func pill(name: String, amount: Double) -> some View {
-        HStack(spacing: 4) {
-            Text(name)
-            Text(amount, format: .cad)
-                .fontWeight(.bold)
-                .monospacedDigit()
-        }
-        .foregroundStyle(.secondary)
-        .font(.callout)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule())
     }
 
     private var footer: some View {

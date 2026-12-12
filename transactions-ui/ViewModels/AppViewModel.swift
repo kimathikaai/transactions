@@ -33,14 +33,6 @@ struct ReservoirSummary: Sendable {
     static let zero = ReservoirSummary(balance: 0, reserved: 0, unreserved: 0)
 }
 
-struct SourceSummary: Identifiable, Sendable {
-    var id: UUID { account.id }
-    let account: Account
-    let balance: Double
-    let reserved: Double
-    let unreserved: Double
-}
-
 /// Plain-value snapshot of a `Transaction` — precomputes the fields the
 /// transactions list, filter, and histogram touch so the hot path doesn't
 /// reach into the account map on every read.
@@ -114,11 +106,13 @@ final class AppViewModel {
     private(set) var accounts: [Account] = []
     private(set) var reserves: [Reserve] = []
     private(set) var categories: [Category] = []
-    private(set) var reservations: [Reservation] = []
+    /// Each reserve's held amount, folded from `reserveEvents` (reserves that no
+    /// longer exist are dropped). Never persisted.
+    private(set) var heldByReserve: [UUID: Double] = [:]
     private(set) var reserveEvents: [ReserveEvent] = []
     /// Reimbursement links keyed by the reimbursed expense's contentHash, one
     /// entry per covering income. Materialized from `reimbursementStore` on load/mutation (mirroring how
-    /// `reservations` is derived) so `@Observable` reactivity fires.
+    /// `heldByReserve` is derived) so `@Observable` reactivity fires.
     private(set) var reimbursementLinks: [String: [ReimbursementLink]] = [:]
     /// Every link touching a transaction, keyed by its contentHash: manual links
     /// from `linkStore` plus the transfer auto-pairs, which are recomputed by
@@ -258,19 +252,14 @@ final class AppViewModel {
         categories = categoryStore.categories
         reimbursementLinks = reimbursementStore.links
 
-        let accountIDs = Set(accounts.map(\.id))
-        let reserveIDs = Set(reserves.map(\.id))
         reserveEvents = reserveEventStore.events
-        let (kept, dropped) = ReservationStore.validate(
-            reservations: foldEvents(reserveEventStore.events),
-            againstAccounts: accountIDs,
-            reserves: reserveIDs
-        )
-        reservations = kept
-        for a in dropped {
+        let (kept, dropped) = validateHeld(foldEvents(reserveEventStore.events),
+                                           reserves: Set(reserves.map(\.id)))
+        heldByReserve = kept
+        for id in dropped {
             loadWarnings.append(LoadWarning(
                 scope: "reserveEvents",
-                message: "Dropped dangling reservation \(a.id) (reserve=\(a.reserveID), account=\(a.accountID))"
+                message: "Dropped held amount for missing reserve \(id)"
             ))
         }
 
@@ -375,12 +364,8 @@ final class AppViewModel {
         accounts = accountStore.accounts
         reserves = reserveStore.reserves
         reserveEvents = reserveEventStore.events
-        let (kept, _) = ReservationStore.validate(
-            reservations: foldEvents(reserveEventStore.events),
-            againstAccounts: Set(accounts.map(\.id)),
-            reserves: Set(reserves.map(\.id))
-        )
-        reservations = kept
+        heldByReserve = validateHeld(foldEvents(reserveEventStore.events),
+                                     reserves: Set(reserves.map(\.id))).kept
         reimbursementLinks = reimbursementStore.links
         rebuildLinks()
         rebuildTransactionSnapshots()
@@ -437,24 +422,12 @@ final class AppViewModel {
             .sorted { ($0.type.sortRank, $0.name) < ($1.type.sortRank, $1.name) }
     }
 
+    /// The pool: Σ non-debt balances, Σ held across all reserves, and the free
+    /// remainder (negative when over-reserved).
     var reservoirSummary: ReservoirSummary {
-        let sources = reservoirSources
-        let balance = sources.reduce(0) { $0 + netBalance(of: $1, transactions: allTransactions) }
-        let reservedTotal = sources.reduce(0) { $0 + allotted(for: $1.id, reservations: reservations) }
+        let balance = reservoirSources.reduce(0) { $0 + netBalance(of: $1, transactions: allTransactions) }
+        let reservedTotal = heldByReserve.values.reduce(0, +)
         return ReservoirSummary(balance: balance, reserved: reservedTotal, unreserved: balance - reservedTotal)
-    }
-
-    var perSourceSummary: [SourceSummary] {
-        reservoirSources.map { acct in
-            let bal = netBalance(of: acct, transactions: allTransactions)
-            let reservedAmt = allotted(for: acct.id, reservations: reservations)
-            return SourceSummary(
-                account: acct,
-                balance: bal,
-                reserved: reservedAmt,
-                unreserved: bal - reservedAmt
-            )
-        }
     }
 
     /// Pool accounts by balance for the Reserves page Sources breakdown.
@@ -464,7 +437,7 @@ final class AppViewModel {
         })
     }
 
-    /// One display row per ledger event, resolved to reserve/source names and
+    /// One display row per ledger event, resolved to reserve names and
     /// ordered newest-first, for the Reserves-page Activity table. Use rows
     /// additionally resolve their linked expense transaction (details + date) for
     /// the Activity table's transaction column; unresolvable links leave both nil.
@@ -474,7 +447,6 @@ final class AppViewModel {
         let reserveID: UUID
         let reserveEmoji: String
         let reserveName: String
-        let sourceName: String
         let type: ReserveEventType
         let amount: Double
         let note: String?
@@ -499,14 +471,12 @@ final class AppViewModel {
 
     var reserveActivity: [ReserveActivityRow] {
         let reserveByID = Dictionary(uniqueKeysWithValues: reserves.map { ($0.id, $0) })
-        let accountByID = Dictionary(uniqueKeysWithValues: accounts.map { ($0.id, $0) })
         let txByHash = Dictionary(allTransactions.map { ($0.contentHash, $0) },
                                   uniquingKeysWith: { first, _ in first })
         return reserveEvents
             .sorted { $0.date > $1.date }
             .map { event in
                 let reserve = reserveByID[event.reserveID]
-                let account = accountByID[event.accountID]
                 let linkedTx = event.transactionContentHash.flatMap { txByHash[$0] }
                 return ReserveActivityRow(
                     id: event.id,
@@ -514,7 +484,6 @@ final class AppViewModel {
                     reserveID: event.reserveID,
                     reserveEmoji: reserve?.emoji ?? "",
                     reserveName: reserve?.name ?? "—",
-                    sourceName: account?.name ?? "—",
                     type: event.type,
                     amount: event.amount,
                     note: event.note,
@@ -756,7 +725,7 @@ final class AppViewModel {
     @discardableResult
     func deleteAccount(_ account: Account) -> Bool {
         do {
-            try reserveEventStore.removeAll(accountID: account.id)
+            // Reserve events have no account: deleting one just shrinks the pool.
             try accountStore.delete(id: account.id)
             // Drop this account's transactions from memory; edits stay in the
             // store (their content hashes are dead but harmless).
@@ -1116,38 +1085,36 @@ final class AppViewModel {
         }
     }
 
-    func claim(amount: Double, from account: Account, to reserve: Reserve, note: String? = nil,
+    /// Allocate from the reservoir; headroom is the pool's free amount.
+    func claim(amount: Double, to reserve: Reserve, note: String? = nil,
                transactionContentHash: String? = nil) throws {
         let service = ReserveService(eventStore: reserveEventStore)
-        let freeAvail = free(of: account, transactions: allTransactions, reservations: reservations)
-        try service.claim(amount: amount, from: account, freeAvailable: freeAvail, to: reserve, note: note,
-                          transactionContentHash: transactionContentHash)
+        try service.claim(amount: amount, freeAvailable: reservoirSummary.unreserved, to: reserve,
+                          note: note, transactionContentHash: transactionContentHash)
         refreshDerivedState()
     }
 
-    func release(amount releaseAmount: Double, from reserve: Reserve, to account: Account, note: String? = nil,
+    /// Return money from the reserve to the reservoir; headroom is what it holds.
+    func release(amount releaseAmount: Double, from reserve: Reserve, note: String? = nil,
                  transactionContentHash: String? = nil) throws {
         let service = ReserveService(eventStore: reserveEventStore)
-        let avail = amount(reserveID: reserve.id, accountID: account.id, in: reservations)
-        try service.release(amount: releaseAmount, from: reserve, to: account,
-                            availableForAccountInReserve: avail, note: note,
+        try service.release(amount: releaseAmount, from: reserve,
+                            available: held(of: reserve.id, in: heldByReserve), note: note,
                             transactionContentHash: transactionContentHash)
         refreshDerivedState()
     }
 
     /// Record that a linked expense transaction spent money held in the reserve.
-    /// Draws down the same per-(reserve,account) headroom as `release`, tagging
-    /// the event `.use` and linking the transaction. Throws `ReserveError`
-    /// (surfaced inline by the use sheet) on invalid amount, already-linked
-    /// transaction, or over-headroom.
-    func use(amount useAmount: Double, from source: Account, on reserve: Reserve,
+    /// Draws down the same held headroom as `release`, tagging the event `.use`
+    /// and linking the transaction. Throws `ReserveError` (surfaced inline by the
+    /// use sheet) on invalid amount, already-linked transaction, or over-headroom.
+    func use(amount useAmount: Double, on reserve: Reserve,
              transactionContentHash: String, note: String? = nil) throws {
         let service = ReserveService(eventStore: reserveEventStore)
-        let avail = amount(reserveID: reserve.id, accountID: source.id, in: reservations)
         let linked = usedTransactionIDs.contains(transactionContentHash)
         try service.use(
-            amount: useAmount, from: source, on: reserve,
-            availableForAccountInReserve: avail,
+            amount: useAmount, on: reserve,
+            available: held(of: reserve.id, in: heldByReserve),
             transactionContentHash: transactionContentHash,
             alreadyLinked: linked, note: note
         )

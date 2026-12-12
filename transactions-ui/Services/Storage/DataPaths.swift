@@ -68,9 +68,6 @@ enum DataPaths {
     static func reservesFile(for profile: DataProfile) -> URL {
         dataDirectory(for: profile).appendingPathComponent("reserves.json")
     }
-    static func reservationsFile(for profile: DataProfile) -> URL {
-        dataDirectory(for: profile).appendingPathComponent("reservations.json")
-    }
     static func reserveEventsFile(for profile: DataProfile) -> URL {
         dataDirectory(for: profile).appendingPathComponent("reserveEvents.json")
     }
@@ -97,7 +94,6 @@ enum DataPaths {
 
     static var accountsFile: URL   { accountsFile(for: .real) }
     static var reservesFile: URL   { reservesFile(for: .real) }
-    static var reservationsFile: URL { reservationsFile(for: .real) }
     static var reserveEventsFile: URL { reserveEventsFile(for: .real) }
     static var editsFile: URL      { editsFile(for: .real) }
     static var reimbursementsFile: URL { reimbursementsFile(for: .real) }

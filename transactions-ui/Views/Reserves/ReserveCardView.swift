@@ -22,7 +22,7 @@ struct ReserveCardView: View {
 
     // Held = still reserved (not yet spent) = Σallocation − Σrelease − Σuse.
     private var heldAmount: Double {
-        total(of: reserve.id, reservations: viewModel.reservations)
+        held(of: reserve.id, in: viewModel.heldByReserve)
     }
 
     // Used = cumulative money spent toward the goal (the teal bar segment).
@@ -32,7 +32,7 @@ struct ReserveCardView: View {
 
     // Bar total fill (held + used) over target, capped at 1.
     private var filledFraction: Double {
-        filledProgress(of: reserve, reservations: viewModel.reservations, events: viewModel.reserveEvents)
+        filledProgress(of: reserve, heldByReserve: viewModel.heldByReserve, events: viewModel.reserveEvents)
     }
 
     // The spent segment, as a fraction of target, never exceeding the fill.
@@ -195,14 +195,13 @@ private func previewViewModel(
 ) -> AppViewModel {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("preview-\(UUID())", isDirectory: true)
-    let accountID = UUID()
     let eventStore = ReserveEventStore(fileURL: dir.appendingPathComponent("reserveEvents.json"))
     try? eventStore.append(ReserveEvent(
-        reserveID: reserve.id, accountID: accountID, type: .allocation, amount: allocation
+        reserveID: reserve.id, type: .allocation, amount: allocation
     ))
     if use > 0 {
         try? eventStore.append(ReserveEvent(
-            reserveID: reserve.id, accountID: accountID, type: .use, amount: use
+            reserveID: reserve.id, type: .use, amount: use
         ))
     }
     return AppViewModel(

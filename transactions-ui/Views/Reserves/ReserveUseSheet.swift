@@ -2,13 +2,13 @@ import SwiftUI
 
 /// A quick-action popup for using a reserve: linking a real expense
 /// transaction that spent money held in the reserve. Styled after
-/// `ReserveTransferSheet`. Money flows [Reserve] → [Source] (the held balance is
-/// drawn down), and a transaction is linked to the movement. The source and the
-/// linked transaction are chosen independently — the transaction may live on any
-/// account (e.g. saved in Savings, spent on a credit card).
+/// `ReserveTransferSheet`. Shown as [Reserve] → [Reservoir] (the held balance is
+/// drawn down, mirroring Release), and a transaction is linked to the movement.
+/// The transaction may live on any account (e.g. saved in Savings, spent on a
+/// credit card).
 ///
 /// Opened from a reserve card: the reserve is fixed and the user picks the
-/// transaction (and source). The transactions-list side lives in the transaction
+/// transaction. The transactions-list side lives in the transaction
 /// modal's Reserve section (`ReserveActivitySection`).
 struct ReserveUseSheet: View {
     let reserve: Reserve
@@ -16,7 +16,6 @@ struct ReserveUseSheet: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedSourceID: UUID?
     @State private var selectedTxHash: String?
     @State private var note: String = ""
     @State private var errorMessage: String?
@@ -45,11 +44,6 @@ struct ReserveUseSheet: View {
 
     // MARK: - Resolved selections
 
-    private var source: Account? {
-        guard let id = selectedSourceID else { return nil }
-        return viewModel.reservoirSources.first { $0.id == id }
-    }
-
     /// The linked expense snapshot (for display), when one is chosen.
     private var selectedTx: TransactionSnapshot? {
         guard let hash = selectedTxHash else { return nil }
@@ -64,11 +58,9 @@ struct ReserveUseSheet: View {
         selectedTx.map { abs($0.effectiveAmount) } ?? 0
     }
 
-    /// How much the chosen reserve holds from the chosen source (the headroom),
-    /// or nil until both are chosen.
-    private var available: Double? {
-        guard let source else { return nil }
-        return amount(reserveID: reserve.id, accountID: source.id, in: viewModel.reservations)
+    /// How much the reserve holds (the headroom).
+    private var available: Double {
+        held(of: reserve.id, in: viewModel.heldByReserve)
     }
 
     private var isAlreadyLinked: Bool {
@@ -80,26 +72,25 @@ struct ReserveUseSheet: View {
     private var validationMessage: String? {
         guard hasTransaction else { return nil }
         if isAlreadyLinked { return "This transaction is already used" }
-        if let available, useAmount > available {
-            return "Only \(available.formatted(.cad)) here (requested \(useAmount.formatted(.cad)))"
+        if useAmount > available {
+            return "Only \(available.formatted(.cad)) held (requested \(useAmount.formatted(.cad)))"
         }
         return nil
     }
 
     private var canSubmit: Bool {
-        guard source != nil, hasTransaction,
-              let available, useAmount > 0 else { return false }
+        guard hasTransaction, useAmount > 0 else { return false }
         return !isAlreadyLinked && useAmount <= available
     }
 
     // MARK: - Cards
 
-    // Reserve → source: using draws down the reserve's held balance.
+    // Reserve → reservoir: using draws down the reserve's held balance.
     private var selectionCard: some View {
         HStack(spacing: 12) {
             reserveField
             arrow
-            sourcePicker
+            reservoirLabel
         }
         .padding(16)
         .background(
@@ -123,16 +114,12 @@ struct ReserveUseSheet: View {
             .frame(maxWidth: .infinity)
     }
 
-    private var sourcePicker: some View {
-        Picker("Select Source", selection: $selectedSourceID) {
-            Text("Select Source").tag(UUID?.none)
-            ForEach(viewModel.reservoirSources, id: \.id) { account in
-                Label(account.name, systemImage: account.type.symbol).tag(UUID?.some(account.id))
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .frame(maxWidth: .infinity)
+    // The fixed pool end of the flow.
+    private var reservoirLabel: some View {
+        Label("Reservoir", systemImage: "drop.fill")
+            .font(.callout)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
     }
 
     // Transaction picker + read-only amount + headroom caption + note.
@@ -140,11 +127,9 @@ struct ReserveUseSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             transactionField
 
-            if let available {
-                Text("\(available.formatted(.cad)) allocated here")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text("\(available.formatted(.cad)) held")
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Divider()
             TextField("Add a note (optional)", text: $note)
@@ -213,12 +198,12 @@ struct ReserveUseSheet: View {
     }
 
     private func submit() {
-        guard let source, let hash = selectedTxHash else { return }
+        guard let hash = selectedTxHash else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let noteValue = trimmed.isEmpty ? nil : trimmed
         do {
             try viewModel.use(
-                amount: useAmount, from: source, on: reserve,
+                amount: useAmount, on: reserve,
                 transactionContentHash: hash, note: noteValue
             )
             dismiss()

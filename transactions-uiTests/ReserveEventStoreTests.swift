@@ -5,10 +5,21 @@ import Testing
 @Suite("ReserveEventStore")
 struct ReserveEventStoreTests {
 
-    private func event(reserve: UUID = UUID(), account: UUID = UUID(),
+    private func event(reserve: UUID = UUID(),
                        type: ReserveEventType = .allocation, amount: Double = 100) -> ReserveEvent {
         ReserveEvent(date: Date(timeIntervalSince1970: 1_700_000_000),
-                     reserveID: reserve, accountID: account, type: type, amount: amount)
+                     reserveID: reserve, type: type, amount: amount)
+    }
+
+    /// Pre-pool event JSON: every event carries an `accountID` key.
+    private func legacyEventsJSON(count: Int) -> String {
+        let rows = (0..<count).map { _ in
+            """
+            {"accountID":"\(UUID().uuidString)","amount":50,"date":"2025-01-01T00:00:00Z",\
+            "id":"\(UUID().uuidString)","reserveID":"\(UUID().uuidString)","type":"allocation"}
+            """
+        }
+        return "[" + rows.joined(separator: ",") + "]"
     }
 
     @Test func appendPersistsAcrossInstances() throws {
@@ -36,18 +47,6 @@ struct ReserveEventStoreTests {
         try store.removeAll(reserveID: drop)
         #expect(store.events.count == 1)
         #expect(store.events[0].reserveID == keep)
-    }
-
-    @Test func removeAllByAccountCascades() throws {
-        let dir = TempDataDirectory()
-        let store = ReserveEventStore(fileURL: dir.file("reserveEvents.json"))
-        try store.load()
-        let keep = UUID(); let drop = UUID()
-        try store.append(event(account: drop))
-        try store.append(event(account: keep))
-        try store.removeAll(accountID: drop)
-        #expect(store.events.count == 1)
-        #expect(store.events[0].accountID == keep)
     }
 
     @Test func removeByEventIDRemovesOnlyThatEvent() throws {
@@ -78,41 +77,31 @@ struct ReserveEventStoreTests {
         #expect(reloaded.events == [keep])
     }
 
-    @Test func loadMigratesFromLegacyReservations() throws {
+    @Test func legacyFileStripsAccountIDOnFirstAppend() throws {
         let dir = TempDataDirectory()
-        // Seed a legacy reservations.json sibling; leave reserveEvents.json absent.
-        let reserve = UUID(); let account = UUID()
-        let legacy = [Reservation(id: UUID(), amount: 250,
-                                  updatedAt: Date(timeIntervalSince1970: 1_600_000_000),
-                                  reserveID: reserve, accountID: account),
-                      Reservation(id: UUID(), amount: 0,           // zero rows are skipped
-                                  updatedAt: Date(timeIntervalSince1970: 1_600_000_000),
-                                  reserveID: UUID(), accountID: UUID())]
-        try AtomicJSONFile.save(legacy, to: dir.file("reservations.json"))
+        let url = dir.file("reserveEvents.json")
+        try Data(legacyEventsJSON(count: 2).utf8).write(to: url)
 
-        let store = ReserveEventStore(fileURL: dir.file("reserveEvents.json"))
+        let store = ReserveEventStore(fileURL: url)
         try store.load()
+        #expect(store.events.count == 2)
+        try store.append(event())
 
-        #expect(store.events.count == 1)
-        let seeded = store.events[0]
-        #expect(seeded.type == .allocation)
-        #expect(seeded.amount == 250)
-        #expect(seeded.reserveID == reserve)
-        #expect(seeded.accountID == account)
-        #expect(seeded.date == Date(timeIntervalSince1970: 1_600_000_000))
-        #expect(seeded.note == "Opening balance (migrated)")
-        // reservations.json is left untouched.
-        #expect(FileManager.default.fileExists(atPath: dir.file("reservations.json").path))
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        #expect(!raw.contains("accountID"))
+        let reloaded = ReserveEventStore(fileURL: url)
+        try reloaded.load()
+        #expect(reloaded.events.count == 3)
     }
 
-    @Test func loadDoesNotMigrateWhenEventsFileExists() throws {
+    @Test func loadIgnoresLegacyReservationsFile() throws {
         let dir = TempDataDirectory()
-        // Both files present: the events file wins, migration is skipped.
-        try AtomicJSONFile.save([Reservation](), to: dir.file("reserveEvents.json"))
-        try AtomicJSONFile.save(
-            [Reservation(id: UUID(), amount: 999, updatedAt: Date(timeIntervalSince1970: 0),
-                         reserveID: UUID(), accountID: UUID())],
-            to: dir.file("reservations.json"))
+        let legacy = """
+        [{"accountID":"\(UUID().uuidString)","amount":250,"id":"\(UUID().uuidString)",\
+        "reserveID":"\(UUID().uuidString)","updatedAt":"2020-09-13T12:26:40Z"}]
+        """
+        try Data(legacy.utf8).write(to: dir.file("reservations.json"))
+
         let store = ReserveEventStore(fileURL: dir.file("reserveEvents.json"))
         try store.load()
         #expect(store.events.isEmpty)

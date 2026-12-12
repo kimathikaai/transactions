@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Reserves-page "Activity" table: one row per allocation/release/use
-/// event, newest first. Mirrors `SourcesContent`'s divider-separated layout.
+/// event, newest first, divider-separated.
 /// Rows highlight on hover; clicking one opens `ReserveActivityDetailSheet`,
 /// where add/release links are set or cleared and "Use" events are deleted.
 ///
@@ -120,25 +120,20 @@ extension AppViewModel.ReserveActivityRow {
         }
     }
 
-    /// The action phrase folds the event type and its source account into one
-    /// sentence: the verb carries the type accent, the "from/into {source}"
-    /// remainder stays neutral. Money enters the reserve *from* an account
-    /// (allocate/use) and returns *into* an account (release).
+    /// The action phrase: just the verb, in the type accent. Reserves move money
+    /// to and from the reservoir as a whole, so there is no account to name.
     var actionView: some View {
         let verb: String
-        let preposition: String
         switch type {
-        case .allocation: verb = "Allocated"; preposition = "from"
-        case .release:    verb = "Released";  preposition = "into"
-        case .use:        verb = "Used";      preposition = "from"
+        case .allocation: verb = "Allocated"
+        case .release:    verb = "Released"
+        case .use:        verb = "Used"
         }
-        return HStack(spacing: 0) {
-            Text(verb).foregroundStyle(accent)
-            Text(" \(preposition) \(sourceName)").foregroundStyle(.secondary)
-        }
-        .font(.caption.weight(.medium))
-        .lineLimit(1)
-        .truncationMode(.tail)
+        return Text(verb)
+            .foregroundStyle(accent)
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
     }
 
     /// Positive for allocations (money in); negative for releases and uses
@@ -292,19 +287,19 @@ private func previewActivityViewModel() -> AppViewModel {
     let rows: [AppViewModel.ReserveActivityRow] = [
         .init(id: UUID(), date: Date(timeIntervalSince1970: 1_722_600_000),
               reserveID: vacationID,
-              reserveEmoji: "🏖️", reserveName: "Vacation", sourceName: "Savings",
+              reserveEmoji: "🏖️", reserveName: "Vacation",
               type: .allocation, amount: 300, note: "summer trip fund",
               transactionContentHash: nil, linkedDetails: nil, linkedDate: nil),
         .init(id: UUID(), date: Date(timeIntervalSince1970: 1_722_300_000),
               reserveID: vacationID,
-              reserveEmoji: "🏖️", reserveName: "Vacation", sourceName: "Savings",
+              reserveEmoji: "🏖️", reserveName: "Vacation",
               type: .use, amount: 180, note: nil,
               transactionContentHash: "abc123",
               linkedDetails: "AIR CANADA FLIGHT",
               linkedDate: Date(timeIntervalSince1970: 1_722_200_000)),
         .init(id: UUID(), date: Date(timeIntervalSince1970: 1_722_000_000),
               reserveID: emergencyID,
-              reserveEmoji: "🚨", reserveName: "Emergency", sourceName: "Chequing",
+              reserveEmoji: "🚨", reserveName: "Emergency",
               type: .release, amount: 120, note: "car repair",
               transactionContentHash: nil, linkedDetails: nil, linkedDate: nil),
     ]
@@ -320,7 +315,7 @@ private func previewActivityViewModel() -> AppViewModel {
     let rows: [AppViewModel.ReserveActivityRow] = [
         .init(id: UUID(), date: Date(timeIntervalSince1970: 1_722_600_000),
               reserveID: UUID(),
-              reserveEmoji: "🏖️", reserveName: "Vacation", sourceName: "Savings",
+              reserveEmoji: "🏖️", reserveName: "Vacation",
               type: .allocation, amount: 300, note: "summer trip fund",
               transactionContentHash: nil, linkedDetails: nil, linkedDate: nil),
     ]

@@ -25,11 +25,11 @@ struct ReservesContent: View {
     // primary key is filled % ((held + used)/target), tie-broken by used/target.
     // Keys are precomputed once per reserve rather than recomputed in the comparator.
     private var sortedReserves: [Reserve] {
-        let reservations = viewModel.reservations
+        let heldByReserve = viewModel.heldByReserve
         let events = viewModel.reserveEvents
         return viewModel.reserves
             .map { reserve -> (reserve: Reserve, filled: Double, used: Double) in
-                let filled = filledProgress(of: reserve, reservations: reservations, events: events)
+                let filled = filledProgress(of: reserve, heldByReserve: heldByReserve, events: events)
                 let usedRatio = reserve.target > 0 ? used(of: reserve.id, events: events) / reserve.target : 0
                 return (reserve, filled, usedRatio)
             }

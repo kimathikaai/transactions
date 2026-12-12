@@ -180,7 +180,7 @@ struct ReserveActivityDetailSheet: View {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("preview-\(UUID())", isDirectory: true)
     let reserve = Reserve(name: "Tithe", emoji: "🙏", colorHex: "", target: 5_000, tagline: "")
-    let allocation = ReserveEvent(reserveID: reserve.id, accountID: UUID(), type: .allocation,
+    let allocation = ReserveEvent(reserveID: reserve.id, type: .allocation,
                                   amount: 300, note: "payday")
     let eventStore = ReserveEventStore(fileURL: dir.appendingPathComponent("reserveEvents.json"))
     try? eventStore.append(allocation)
