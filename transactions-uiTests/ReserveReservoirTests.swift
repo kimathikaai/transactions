@@ -47,39 +47,6 @@ struct ReserveReservoirTests {
         #expect(netBalance(of: a, transactions: []) == 1_200)
     }
 
-    // MARK: - allotted
-
-    @Test func allottedSumsReservationsForAccount() {
-        let acctA = UUID(); let acctB = UUID()
-        let allocs = [
-            Reservation(amount: 10, reserveID: UUID(), accountID: acctA),
-            Reservation(amount: 5,  reserveID: UUID(), accountID: acctA),
-            Reservation(amount: 999, reserveID: UUID(), accountID: acctB),
-        ]
-        #expect(allotted(for: acctA, reservations: allocs) == 15)
-    }
-
-    @Test func allottedIsZeroWhenNoReservations() {
-        let acctID = UUID()
-        #expect(allotted(for: acctID, reservations: []) == 0)
-    }
-
-    // MARK: - free
-
-    @Test func freeIsBalanceMinusAllotted() {
-        let a = Account(id: UUID(), name: "A", type: .chequing,
-                        initialBalance: 100, csvFileName: "a.csv")
-        let txs = [tx(accountID: a.id, credit: 50)]
-        let allocs = [Reservation(amount: 30, reserveID: UUID(), accountID: a.id)]
-        #expect(free(of: a, transactions: txs, reservations: allocs) == 120)
-    }
-
-    @Test func freeEqualsBalanceWhenNoReservations() {
-        let a = Account(id: UUID(), name: "Chequing", type: .chequing,
-                        initialBalance: 1_200, csvFileName: "chequing.csv")
-        #expect(free(of: a, transactions: [], reservations: []) == 1_200)
-    }
-
     // MARK: - reservoirSources / isReservoirSource
 
     @Test func reservoirSourcesExcludesDebt() {
@@ -110,49 +77,35 @@ struct ReserveReservoirTests {
         #expect(!cc.isReservoirSource)
     }
 
-    // MARK: - Reserve-level computations (total / amount / reservation)
+    // MARK: - held
 
-    @Test func totalSumsAllReservationsForReserve() {
+    @Test func heldReturnsAmountForReserve() {
         let reserveID = UUID()
-        let acctA = UUID(); let acctB = UUID()
-        let allocs = [
-            Reservation(amount: 1_000, reserveID: reserveID, accountID: acctA),
-            Reservation(amount: 4_000, reserveID: reserveID, accountID: acctB),
-            Reservation(amount: 999,   reserveID: UUID(),   accountID: acctA), // different reserve
-        ]
-        #expect(total(of: reserveID, reservations: allocs) == 5_000)
+        let heldByReserve = [reserveID: 5_000.0, UUID(): 999]
+        #expect(held(of: reserveID, in: heldByReserve) == 5_000)
     }
 
-    @Test func amountReturnsPerSourceReservation() {
-        let reserveID = UUID()
-        let acctA = UUID(); let acctB = UUID()
-        let allocs = [
-            Reservation(amount: 1_000, reserveID: reserveID, accountID: acctA),
-            Reservation(amount: 4_000, reserveID: reserveID, accountID: acctB),
-        ]
-        #expect(amount(reserveID: reserveID, accountID: acctA, in: allocs) == 1_000)
-        #expect(amount(reserveID: reserveID, accountID: acctB, in: allocs) == 4_000)
+    @Test func heldIsZeroWhenAbsent() {
+        #expect(held(of: UUID(), in: [UUID(): 100]) == 0)
     }
 
-    @Test func amountIsZeroWhenNoReservationExists() {
-        let reserveID = UUID()
-        let other = UUID()
-        let allocs = [Reservation(amount: 500, reserveID: reserveID, accountID: UUID())]
-        #expect(amount(reserveID: reserveID, accountID: other, in: allocs) == 0)
+    // MARK: - Headroom tolerance
+
+    @Test func fitsAcceptsExactSumDespiteFloatDrift() {
+        #expect(fits(300.30, within: 100.10 + 200.20))
     }
 
-    @Test func reservationLookupReturnsNilWhenAbsent() {
-        let reserveID = UUID()
-        let acctID = UUID()
-        let allocs = [Reservation(amount: 100, reserveID: UUID(), accountID: acctID)]
-        #expect(reservation(reserveID: reserveID, accountID: acctID, in: allocs) == nil)
+    @Test func fitsRejectsMoreThanACentOver() {
+        #expect(!fits(300.32, within: 300.30))
     }
 
-    @Test func reservationLookupReturnsRowWhenPresent() {
-        let reserveID = UUID()
-        let acctID = UUID()
-        let row = Reservation(amount: 250, reserveID: reserveID, accountID: acctID)
-        let allocs = [row, Reservation(amount: 999, reserveID: UUID(), accountID: acctID)]
-        #expect(reservation(reserveID: reserveID, accountID: acctID, in: allocs) == row)
+    // MARK: - Over-reservation
+
+    @Test func summaryIsOverReservedWhenUnreservedIsNegative() {
+        #expect(ReservoirSummary(balance: 1_000, reserved: 1_200, unreserved: -200).isOverReserved)
+    }
+
+    @Test func summaryIsNotOverReservedAtZeroFree() {
+        #expect(!ReservoirSummary(balance: 1_000, reserved: 1_000, unreserved: 0).isOverReserved)
     }
 }

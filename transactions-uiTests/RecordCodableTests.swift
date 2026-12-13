@@ -21,19 +21,6 @@ struct RecordCodableTests {
         #expect(decoded == [record])
     }
 
-    @Test func reservationRoundTrips() throws {
-        let record = Reservation(
-            id: UUID(),
-            amount: 250,
-            updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
-            reserveID: UUID(),
-            accountID: UUID()
-        )
-        let data = try AtomicJSONFile.encoder().encode([record])
-        let decoded = try AtomicJSONFile.decoder().decode([Reservation].self, from: data)
-        #expect(decoded == [record])
-    }
-
     @Test func editsMapRoundTrips() throws {
         let edits: [String: TransactionEdit] = [
             "abc123": TransactionEdit(

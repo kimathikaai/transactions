@@ -26,7 +26,7 @@ struct DashboardTabView: View {
                 PageContainer { AccountsPage() }
             }
             Tab("Transactions", systemImage: "list.bullet", value: DashboardTab.transactions) {
-                PageContainer { TransactionListView() }
+                PageContainer { TransactionSplitView() }
             }
             Tab("Reserves", systemImage: "tray.2", value: DashboardTab.reserves) {
                 PageContainer { ReservesPage() }

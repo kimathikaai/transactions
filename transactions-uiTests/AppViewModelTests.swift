@@ -13,6 +13,7 @@ struct AppViewModelTests {
             editStore: EditStore(fileURL: dir.file("edits.json")),
             categoryStore: CategoryStore(fileURL: dir.file("categories.json")),
             reimbursementStore: ReimbursementStore(fileURL: dir.file("reimbursements.json")),
+            linkStore: LinkStore(fileURL: dir.file("links.json")),
             csvDirectory: dir.file("csv")
         )
     }
@@ -64,23 +65,26 @@ struct AppViewModelTests {
 
     // MARK: - Account deletion
 
-    @Test("deleteAccount removes account and cascades reservations")
-    func deleteAccountCascadesReservations() {
+    @Test("deleteAccount keeps reserve events")
+    func deleteAccountKeepsReserveEvents() throws {
         let dir = TempDataDirectory()
         let vm = makeVM(dir: dir)
-        let acct = Account(id: UUID(), name: "A", type: .chequing,
-                           initialBalance: 1_000, csvFileName: "a_\(UUID().uuidString).csv")
-        let reserve = Reserve(id: UUID(), name: "B", emoji: "💰",
-                            colorHex: "#000", createdAt: Date(timeIntervalSince1970: 0))
-        _ = vm.createAccount(acct)
+        let uid = UUID().uuidString
+        let chq = Account(id: UUID(), name: "Chequing", type: .chequing,
+                          initialBalance: 1_000, csvFileName: "chq_\(uid).csv")
+        let sav = Account(id: UUID(), name: "Savings", type: .savings,
+                          initialBalance: 500, csvFileName: "sav_\(uid).csv")
+        let reserve = Reserve(id: UUID(), name: "House", emoji: "🏠", colorHex: "#80b1d3")
+        _ = vm.createAccount(chq)
+        _ = vm.createAccount(sav)
         _ = vm.upsertReserve(reserve)
-        // Claim requires positive free — account has initialBalance 1_000 and no transactions.
-        try? vm.claim(amount: 100, from: acct, to: reserve)
-        #expect(vm.reservations.contains { $0.accountID == acct.id })
+        try vm.claim(amount: 1_200, to: reserve)
 
-        _ = vm.deleteAccount(acct)
-        #expect(vm.accounts.contains(acct) == false)
-        #expect(vm.reservations.allSatisfy { $0.accountID != acct.id })
+        _ = vm.deleteAccount(sav)
+        #expect(vm.accounts.contains(sav) == false)
+        #expect(vm.reserveEvents.count == 1)
+        #expect(vm.heldByReserve[reserve.id] == 1_200)
+        #expect(vm.reservoirSummary.unreserved == -200)
     }
 
     @Test("deleteAccount persists removal across instances")
@@ -320,6 +324,21 @@ struct AppViewModelTests {
 
     // MARK: - Reservoir / reservations
 
+    @Test("sourceBreakdown covers non-debt accounts only")
+    func sourceBreakdownCoversNonDebtAccountsOnly() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let uid = UUID().uuidString
+        _ = vm.createAccount(Account(id: UUID(), name: "Chequing", type: .chequing,
+                                     initialBalance: 1_000, csvFileName: "chq_\(uid).csv"))
+        _ = vm.createAccount(Account(id: UUID(), name: "Savings", type: .savings,
+                                     initialBalance: 5_000, csvFileName: "sav_\(uid).csv"))
+        _ = vm.createAccount(Account(id: UUID(), name: "Visa", type: .debt,
+                                     initialBalance: -300, csvFileName: "cc_\(uid).csv"))
+
+        #expect(vm.sourceBreakdown.map(\.account.name) == ["Savings", "Chequing"])
+    }
+
     @Test("reservoirSummary aggregates over reservoir-eligible accounts only")
     func reservoirSummaryAggregates() {
         let dir = TempDataDirectory()
@@ -339,7 +358,7 @@ struct AppViewModelTests {
         _ = vm.createAccount(sav)
         _ = vm.createAccount(debt)
         _ = vm.upsertReserve(reserve)
-        try? vm.claim(amount: 700, from: sav, to: reserve)
+        try? vm.claim(amount: 700, to: reserve)
 
         // debt is excluded (isReservoirSource == false); balance = 1_000 + 5_000 = 6_000.
         let summary = vm.reservoirSummary
@@ -347,9 +366,6 @@ struct AppViewModelTests {
         #expect(summary.reserved == 700)
         #expect(summary.unreserved == 5_300)
 
-        #expect(vm.perSourceSummary.count == 2)
-        #expect(vm.perSourceSummary.contains { $0.account.id == chq.id && $0.unreserved == 1_000 })
-        #expect(vm.perSourceSummary.contains { $0.account.id == sav.id && $0.unreserved == 4_300 })
     }
 
     @Test("claim then release round-trips reservation")
@@ -363,11 +379,89 @@ struct AppViewModelTests {
         _ = vm.createAccount(acct)
         _ = vm.upsertReserve(reserve)
 
-        try vm.claim(amount: 500, from: acct, to: reserve)
-        #expect(vm.reservations.contains { $0.accountID == acct.id && $0.amount == 500 })
+        try vm.claim(amount: 500, to: reserve)
+        #expect(vm.heldByReserve[reserve.id] == 500)
 
-        try vm.release(amount: 500, from: reserve, to: acct)
-        #expect(vm.reservations.allSatisfy { $0.accountID != acct.id })
+        try vm.release(amount: 500, from: reserve)
+        #expect(vm.heldByReserve[reserve.id] == nil)
+    }
+
+    /// A VM with the given pool accounts (no CSVs) and one reserve.
+    private func makePoolVM(dir: TempDataDirectory, balances: [(String, Double)]) -> (AppViewModel, Reserve) {
+        let vm = makeVM(dir: dir)
+        let uid = UUID().uuidString
+        for (name, balance) in balances {
+            _ = vm.createAccount(Account(id: UUID(), name: name, type: .savings,
+                                         initialBalance: balance, csvFileName: "\(name)_\(uid).csv"))
+        }
+        let reserve = Reserve(id: UUID(), name: "Trip", emoji: "✈️", colorHex: "#bebada")
+        _ = vm.upsertReserve(reserve)
+        return (vm, reserve)
+    }
+
+    @Test("claim draws from the whole pool across accounts")
+    func claimDrawsFromWholePool() throws {
+        let dir = TempDataDirectory()
+        let (vm, reserve) = makePoolVM(dir: dir, balances: [("Chequing", 1_000), ("Savings", 500)])
+
+        try vm.claim(amount: 1_200, to: reserve)
+        #expect(vm.heldByReserve[reserve.id] == 1_200)
+
+        #expect(throws: ReserveError.insufficientFree(requested: 400, available: 300)) {
+            try vm.claim(amount: 400, to: reserve)
+        }
+    }
+
+    @Test("claim when over-reserved throws with negative available")
+    func claimWhenOverReservedThrowsWithNegativeAvailable() throws {
+        let dir = TempDataDirectory()
+        let (vm, reserve) = makePoolVM(dir: dir, balances: [("Savings", 1_000)])
+        try vm.claim(amount: 800, to: reserve)
+
+        let account = try #require(vm.accounts.first)
+        var draft = AccountDraft()
+        draft.name = account.name
+        draft.type = account.type
+        draft.initialBalance = 500
+        _ = vm.updateAccount(account, with: draft)
+
+        #expect(throws: ReserveError.insufficientFree(requested: 10, available: -300)) {
+            try vm.claim(amount: 10, to: reserve)
+        }
+    }
+
+    @Test("release over held throws")
+    func releaseOverHeldThrows() throws {
+        let dir = TempDataDirectory()
+        let (vm, reserve) = makePoolVM(dir: dir, balances: [("Savings", 1_000)])
+        try vm.claim(amount: 100, to: reserve)
+
+        #expect(throws: ReserveError.insufficientReservation(reserveID: reserve.id, requested: 150, available: 100)) {
+            try vm.release(amount: 150, from: reserve)
+        }
+    }
+
+    @Test("releasing exactly the held amount succeeds despite float drift")
+    func releaseExactHeldDespiteFloatDrift() throws {
+        let dir = TempDataDirectory()
+        let (vm, reserve) = makePoolVM(dir: dir, balances: [("Savings", 1_000)])
+        try vm.claim(amount: 100.10, to: reserve)
+        try vm.claim(amount: 200.20, to: reserve)
+
+        try vm.release(amount: 300.30, from: reserve)
+        #expect(vm.heldByReserve[reserve.id] == nil)
+    }
+
+    @Test("load drops held amounts for a missing reserve with a warning")
+    func loadDropsHeldForMissingReserve() throws {
+        let dir = TempDataDirectory()
+        try AtomicJSONFile.save(
+            [ReserveEvent(reserveID: UUID(), type: .allocation, amount: 100)],
+            to: dir.file("reserveEvents.json"))
+
+        let vm = makeVM(dir: dir)
+        #expect(vm.heldByReserve.isEmpty)
+        #expect(vm.loadWarnings.contains { $0.scope == "reserveEvents" })
     }
 
     // MARK: - Reserve activity ledger
@@ -383,7 +477,7 @@ struct AppViewModelTests {
         _ = vm.createAccount(acct)
         _ = vm.upsertReserve(reserve)
 
-        try vm.claim(amount: 300, from: acct, to: reserve, note: "summer trip")
+        try vm.claim(amount: 300, to: reserve, note: "summer trip")
 
         #expect(vm.reserveEvents.count == 1)
         #expect(vm.reserveActivity.count == 1)
@@ -393,7 +487,6 @@ struct AppViewModelTests {
         #expect(row.note == "summer trip")
         #expect(row.reserveEmoji == "🏖️")
         #expect(row.reserveName == "Vacation")
-        #expect(row.sourceName == "Savings")
     }
 
     @Test("activity rows carry reserveID so a single reserve's ledger can be isolated")
@@ -409,9 +502,9 @@ struct AppViewModelTests {
         _ = vm.upsertReserve(vacation)
         _ = vm.upsertReserve(emergency)
 
-        try vm.claim(amount: 300, from: acct, to: vacation, note: "trip")
-        try vm.claim(amount: 100, from: acct, to: emergency, note: "buffer")
-        try vm.release(amount: 40, from: vacation, to: acct, note: "refund")
+        try vm.claim(amount: 300, to: vacation, note: "trip")
+        try vm.claim(amount: 100, to: emergency, note: "buffer")
+        try vm.release(amount: 40, from: vacation, note: "refund")
 
         // Every row reports the reserve it belongs to.
         #expect(vm.reserveActivity.allSatisfy { $0.reserveID == vacation.id || $0.reserveID == emergency.id })
@@ -435,38 +528,13 @@ struct AppViewModelTests {
         _ = vm.createAccount(acct)
         _ = vm.upsertReserve(reserve)
 
-        try vm.claim(amount: 100, from: acct, to: reserve, note: "first")
-        try vm.release(amount: 40, from: reserve, to: acct, note: "second")
+        try vm.claim(amount: 100, to: reserve, note: "first")
+        try vm.release(amount: 40, from: reserve, note: "second")
 
         #expect(vm.reserveActivity.count == 2)
         #expect(vm.reserveActivity[0].note == "second")   // most recent on top
         #expect(vm.reserveActivity[0].type == .release)
         #expect(vm.reserveActivity[1].note == "first")
-    }
-
-    @Test("events migrate from legacy reservations.json and reproduce balances")
-    func migrationSeedsActivityAndBalances() throws {
-        let dir = TempDataDirectory()
-        // Pre-seed accounts, reserves, and a legacy reservation before first VM boot.
-        let uid = UUID().uuidString
-        let acct = Account(id: UUID(), name: "Savings", type: .savings,
-                           initialBalance: 5_000, csvFileName: "sav_\(uid).csv")
-        let reserve = Reserve(id: UUID(), name: "House", emoji: "🏠", colorHex: "#80b1d3")
-        try AccountStore(fileURL: dir.file("accounts.json")).upsert(acct)
-        try ReserveStore(fileURL: dir.file("reserves.json")).upsert(reserve)
-        try AtomicJSONFile.save(
-            [Reservation(id: UUID(), amount: 1_200,
-                         updatedAt: Date(timeIntervalSince1970: 1_600_000_000),
-                         reserveID: reserve.id, accountID: acct.id)],
-            to: dir.file("reservations.json"))
-
-        let vm = makeVM(dir: dir)  // reserveEvents.json absent → migration runs
-
-        #expect(vm.reserveEvents.count == 1)
-        #expect(vm.reserveEvents[0].note == "Opening balance (migrated)")
-        // Derived reservation reproduces the old balance.
-        #expect(vm.reservations.contains { $0.accountID == acct.id && $0.amount == 1_200 })
-        #expect(vm.perSourceSummary.first { $0.account.id == acct.id }?.reserved == 1_200)
     }
 
     @Test("deleteReserve cascades its events out of activity")
@@ -479,7 +547,7 @@ struct AppViewModelTests {
         let reserve = Reserve(id: UUID(), name: "Gone", emoji: "🗑️", colorHex: "#000")
         _ = vm.createAccount(acct)
         _ = vm.upsertReserve(reserve)
-        try vm.claim(amount: 100, from: acct, to: reserve, note: nil)
+        try vm.claim(amount: 100, to: reserve, note: nil)
         #expect(vm.reserveEvents.count == 1)
 
         _ = vm.deleteReserve(id: reserve.id)
@@ -515,7 +583,7 @@ struct AppViewModelTests {
         let vm = makeVM(dir: dir)   // loadEverything parses the CSV at boot
         let reserve = Reserve(id: UUID(), name: "Vacation", emoji: "🏖️", colorHex: "#80b1d3", target: 2_000)
         _ = vm.upsertReserve(reserve)
-        try vm.claim(amount: claim, from: acct, to: reserve, note: nil)
+        try vm.claim(amount: claim, to: reserve, note: nil)
 
         let tx = try #require(vm.expenseTransactions.first { $0.details == "COFFEE SHOP" })
         return (vm, acct, reserve, tx.id)
@@ -524,10 +592,10 @@ struct AppViewModelTests {
     @Test("use records an activity row with the linked transaction resolved")
     func useRecordsLinkedActivityRow() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
         let txDate = try #require(vm.expenseTransactions.first { $0.id == txHash }).date
 
-        try vm.use(amount: 50, from: acct, on: reserve,
+        try vm.use(amount: 50, on: reserve,
                         transactionContentHash: txHash, note: "coffee run")
 
         let row = try #require(vm.reserveActivity.first { $0.type == .use })
@@ -541,29 +609,28 @@ struct AppViewModelTests {
     @Test("use reduces reserved/held but leaves filled unchanged")
     func useReducesReservedNotFilled() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
 
-        let filledBefore = filled(of: reserve, reservations: vm.reservations, events: vm.reserveEvents)
+        let filledBefore = filled(of: reserve, heldByReserve: vm.heldByReserve, events: vm.reserveEvents)
         #expect(filledBefore == 500)
 
-        try vm.use(amount: 50, from: acct, on: reserve,
+        try vm.use(amount: 50, on: reserve,
                         transactionContentHash: txHash, note: nil)
 
         // held drops by 50, used rises by 50, filled unchanged.
-        #expect(total(of: reserve.id, reservations: vm.reservations) == 450)
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 450)
         #expect(used(of: reserve.id, events: vm.reserveEvents) == 50)
-        #expect(filled(of: reserve, reservations: vm.reservations, events: vm.reserveEvents) == 500)
-        #expect(vm.perSourceSummary.first { $0.account.id == acct.id }?.reserved == 450)
+        #expect(filled(of: reserve, heldByReserve: vm.heldByReserve, events: vm.reserveEvents) == 500)
     }
 
     @Test("exercising an already-linked transaction throws")
     func useRejectsDoubleLink() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, txHash) = try makeVMWithExpense(dir: dir)
-        try vm.use(amount: 50, from: acct, on: reserve,
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.use(amount: 50, on: reserve,
                         transactionContentHash: txHash, note: nil)
         #expect(throws: ReserveError.transactionAlreadyLinked(contentHash: txHash)) {
-            try vm.use(amount: 50, from: acct, on: reserve,
+            try vm.use(amount: 50, on: reserve,
                             transactionContentHash: txHash, note: nil)
         }
     }
@@ -571,8 +638,8 @@ struct AppViewModelTests {
     @Test("deleteReserveEvent frees the linked transaction to be used again")
     func deleteReserveEventFreesTransaction() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, txHash) = try makeVMWithExpense(dir: dir)
-        try vm.use(amount: 50, from: acct, on: reserve,
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.use(amount: 50, on: reserve,
                         transactionContentHash: txHash, note: nil)
         #expect(vm.usedTransactionIDs.contains(txHash))
 
@@ -582,31 +649,66 @@ struct AppViewModelTests {
         #expect(!vm.usedTransactionIDs.contains(txHash))
         #expect(vm.reserveActivity.allSatisfy { $0.type != .use })
         // Held is restored, so it can be used again without throwing.
-        #expect(total(of: reserve.id, reservations: vm.reservations) == 500)
-        try vm.use(amount: 50, from: acct, on: reserve,
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 500)
+        try vm.use(amount: 50, on: reserve,
                         transactionContentHash: txHash, note: nil)
     }
 
     @Test("usageEvent resolves the .use event linking an expense, nil otherwise")
     func usageEventResolvesLink() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
 
         #expect(vm.usageEvent(forExpense: txHash) == nil)
 
-        try vm.use(amount: 50, from: acct, on: reserve,
+        try vm.use(amount: 50, on: reserve,
                    transactionContentHash: txHash, note: nil)
 
         let event = try #require(vm.usageEvent(forExpense: txHash))
         #expect(event.type == .use)
         #expect(event.reserveID == reserve.id)
-        #expect(event.accountID == acct.id)
         #expect(event.amount == 50)
         #expect(event.transactionContentHash == txHash)
 
         // After unlink it resolves to nil again.
         _ = vm.deleteReserveEvent(id: event.id)
         #expect(vm.usageEvent(forExpense: txHash) == nil)
+    }
+
+    // MARK: - Type lock (transaction modal)
+
+    @Test("isTypeLocked is true for a used expense")
+    func typeLockedWhenUsed() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        let tx = try #require(vm.transaction(withHash: txHash))
+        #expect(!vm.isTypeLocked(tx))
+
+        try vm.use(amount: 50, on: reserve,
+                   transactionContentHash: txHash, note: nil)
+        #expect(vm.isTypeLocked(tx))
+    }
+
+    @Test("isTypeLocked covers both sides of a reimbursement")
+    func typeLockedWhenReimbursed() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let expense = Transaction(
+            contentHash: "hash-exp-\(UUID().uuidString)", date: Date(timeIntervalSince1970: 0),
+            details: "GLOBEX DINNER", debit: 60, credit: 0,
+            transactionType: .expense, accountID: UUID()
+        )
+        let income = Transaction(
+            contentHash: "hash-inc-\(UUID().uuidString)", date: Date(timeIntervalSince1970: 0),
+            details: "E-TRANSFER JANE DOE", debit: 0, credit: 30,
+            transactionType: .income, accountID: UUID()
+        )
+        #expect(!vm.isTypeLocked(expense))
+        #expect(!vm.isTypeLocked(income))
+
+        #expect(vm.linkReimbursement(expense: expense, toIncome: income))
+        #expect(vm.isTypeLocked(expense))
+        #expect(vm.isTypeLocked(income))
     }
 
     @Test("deleteReserveEvent refuses to delete an allocation event")
@@ -621,14 +723,14 @@ struct AppViewModelTests {
         #expect(vm.reserveEvents.contains { $0.id == allocation.id })
         #expect(vm.reserveActivity.contains { $0.id == allocation.id })
         // Held balance untouched by the rejected deletion.
-        #expect(total(of: reserve.id, reservations: vm.reservations) == 500)
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 500)
     }
 
     @Test("deleteReserveEvent refuses to delete a release event")
     func deleteReserveEventRejectsRelease() throws {
         let dir = TempDataDirectory()
-        let (vm, acct, reserve, _) = try makeVMWithExpense(dir: dir)
-        try vm.release(amount: 200, from: reserve, to: acct, note: nil)
+        let (vm, _, reserve, _) = try makeVMWithExpense(dir: dir)
+        try vm.release(amount: 200, from: reserve, note: nil)
 
         let releaseEvent = try #require(vm.reserveEvents.first { $0.type == .release })
         let didDelete = vm.deleteReserveEvent(id: releaseEvent.id)
@@ -637,7 +739,7 @@ struct AppViewModelTests {
         #expect(vm.reserveEvents.contains { $0.id == releaseEvent.id })
         #expect(vm.reserveActivity.contains { $0.id == releaseEvent.id })
         // Held balance still reflects the release (500 allocated − 200 released).
-        #expect(total(of: reserve.id, reservations: vm.reservations) == 300)
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 300)
     }
 
     @Test("an use event with an unresolvable hash renders as unlinked")
@@ -652,8 +754,8 @@ struct AppViewModelTests {
         // Pre-seed an event log: an allocation and an use linked to a hash
         // that no live transaction will ever produce.
         try AtomicJSONFile.save([
-            ReserveEvent(reserveID: reserve.id, accountID: acct.id, type: .allocation, amount: 100),
-            ReserveEvent(reserveID: reserve.id, accountID: acct.id, type: .use, amount: 30,
+            ReserveEvent(reserveID: reserve.id, type: .allocation, amount: 100),
+            ReserveEvent(reserveID: reserve.id, type: .use, amount: 30,
                          transactionContentHash: "ghost-hash"),
         ], to: dir.file("reserveEvents.json"))
 
@@ -662,6 +764,158 @@ struct AppViewModelTests {
         #expect(row.transactionContentHash == "ghost-hash")
         #expect(row.linkedDetails == nil)
         #expect(row.linkedDate == nil)
+    }
+
+    // MARK: - Reserve activity links
+
+    /// Pre-seed an allocation carrying a hash no live transaction will produce.
+    private func makeVMWithGhostAllocation(dir: TempDataDirectory, note: String? = nil) throws -> AppViewModel {
+        let acct = Account(id: UUID(), name: "Savings", type: .savings,
+                           initialBalance: 2_000, csvFileName: "sav_\(UUID().uuidString).csv")
+        let reserve = Reserve(id: UUID(), name: "Tithe", emoji: "🙏", colorHex: "#80b1d3")
+        try AccountStore(fileURL: dir.file("accounts.json")).upsert(acct)
+        try ReserveStore(fileURL: dir.file("reserves.json")).upsert(reserve)
+        try AtomicJSONFile.save([
+            ReserveEvent(reserveID: reserve.id, type: .allocation, amount: 100,
+                         note: note, transactionContentHash: "ghost-hash"),
+        ], to: dir.file("reserveEvents.json"))
+        return makeVM(dir: dir)
+    }
+
+    @Test("claim stores an optional transaction link")
+    func claimStoresOptionalLink() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.claim(amount: 100, to: reserve, note: nil, transactionContentHash: txHash)
+
+        let event = try #require(vm.reserveEvents.last)
+        #expect(event.type == .allocation)
+        #expect(event.transactionContentHash == txHash)
+        let row = try #require(vm.reserveActivity.first { $0.id == event.id })
+        #expect(row.linkedDetails == "COFFEE SHOP")
+    }
+
+    @Test("release stores an optional transaction link")
+    func releaseStoresOptionalLink() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.release(amount: 50, from: reserve, note: nil, transactionContentHash: txHash)
+
+        let event = try #require(vm.reserveEvents.last)
+        #expect(event.type == .release)
+        #expect(event.transactionContentHash == txHash)
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 450)
+    }
+
+    @Test("one transaction can back many add/release activities without being used")
+    func oneTransactionBacksManyActivities() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.claim(amount: 100, to: reserve, note: nil, transactionContentHash: txHash)
+        try vm.claim(amount: 100, to: reserve, note: nil, transactionContentHash: txHash)
+        try vm.release(amount: 30, from: reserve, note: nil, transactionContentHash: txHash)
+
+        #expect(vm.reserveEvents(linkedTo: txHash).count == 3)
+        #expect(vm.usedTransactionIDs.isEmpty)
+    }
+
+    @Test("an expense linked to an allocation can still be used")
+    func allocationLinkDoesNotBlockUse() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.claim(amount: 100, to: reserve, note: nil, transactionContentHash: txHash)
+        try vm.use(amount: 50, on: reserve, transactionContentHash: txHash, note: nil)
+
+        #expect(vm.reserveEvents(linkedTo: txHash).count == 2)
+        #expect(vm.usageEvent(forExpense: txHash)?.type == .use)
+    }
+
+    @Test("setReserveEventLink persists across instances")
+    func setLinkPersistsAcrossInstances() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, _, txHash) = try makeVMWithExpense(dir: dir)
+        let allocation = try #require(vm.reserveEvents.first { $0.type == .allocation })
+
+        #expect(vm.setReserveEventLink(eventID: allocation.id, hash: txHash))
+
+        let vm2 = makeVM(dir: dir)
+        #expect(vm2.reserveEvents.first { $0.id == allocation.id }?.transactionContentHash == txHash)
+    }
+
+    @Test("clearing an allocation's link keeps the event and balances")
+    func clearingLinkKeepsBalances() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        let allocation = try #require(vm.reserveEvents.first { $0.type == .allocation })
+        #expect(vm.setReserveEventLink(eventID: allocation.id, hash: txHash))
+
+        #expect(vm.setReserveEventLink(eventID: allocation.id, hash: nil))
+
+        let event = try #require(vm.reserveEvents.first { $0.id == allocation.id })
+        #expect(event.transactionContentHash == nil)
+        #expect(held(of: reserve.id, in: vm.heldByReserve) == 500)
+    }
+
+    @Test("setReserveEventLink refuses a use event")
+    func setLinkRefusesUse() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.use(amount: 50, on: reserve, transactionContentHash: txHash, note: nil)
+        let useEvent = try #require(vm.reserveEvents.first { $0.type == .use })
+
+        #expect(vm.setReserveEventLink(eventID: useEvent.id, hash: nil) == false)
+        #expect(vm.reserveEvents.first { $0.id == useEvent.id }?.transactionContentHash == txHash)
+    }
+
+    @Test("setReserveEventLink returns false for an unknown event")
+    func setLinkUnknownEventReturnsFalse() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, _, txHash) = try makeVMWithExpense(dir: dir)
+        let before = vm.reserveEvents
+
+        #expect(vm.setReserveEventLink(eventID: UUID(), hash: txHash) == false)
+        #expect(vm.reserveEvents == before)
+    }
+
+    @Test("danglingReserveLinks covers allocations whose transaction no longer resolves")
+    func danglingCoversAllocation() throws {
+        let dir = TempDataDirectory()
+        let vm = try makeVMWithGhostAllocation(dir: dir)
+
+        let dangling = try #require(vm.danglingReserveLinks.first)
+        #expect(vm.danglingReserveLinks.count == 1)
+        #expect(dangling.type == .allocation)
+        #expect(dangling.contentHash == "ghost-hash")
+        #expect(dangling.reserveName == "Tithe")
+    }
+
+    @Test("a linked allocation's activity info is the linked transaction")
+    func infoLinkedForAllocation() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, txHash) = try makeVMWithExpense(dir: dir)
+        try vm.claim(amount: 100, to: reserve, note: "pay", transactionContentHash: txHash)
+
+        let row = try #require(vm.reserveActivity.first { $0.transactionContentHash == txHash })
+        #expect(row.info == .linked(details: "COFFEE SHOP"))
+    }
+
+    @Test("an unlinked activity's info is its note")
+    func infoNoteWhenUnlinked() throws {
+        let dir = TempDataDirectory()
+        let (vm, _, reserve, _) = try makeVMWithExpense(dir: dir)
+        try vm.claim(amount: 100, to: reserve, note: "trip")
+
+        let row = try #require(vm.reserveActivity.first { $0.note == "trip" })
+        #expect(row.info == .note("trip"))
+    }
+
+    @Test("a dangling link wins over the note in activity info")
+    func infoPrefersDanglingOverNote() throws {
+        let dir = TempDataDirectory()
+        let vm = try makeVMWithGhostAllocation(dir: dir, note: "pay")
+
+        let row = try #require(vm.reserveActivity.first)
+        #expect(row.info == .dangling)
     }
 
     // MARK: - Categories
@@ -743,8 +997,8 @@ struct AppViewModelTests {
 
         #expect(vm.reimbursementLinks.count == 3)
         #expect(vm.reimbursedExpenseHashes == ["expense-1", "expense-2", "expense-3"])
-        #expect(vm.reimbursementLink(forExpense: "expense-2")?.amount == 50)
-        #expect(vm.reimbursementLink(forExpense: "missing") == nil)
+        #expect(vm.reimbursementLinks(forExpense: "expense-2").map(\.amount) == [50])
+        #expect(vm.reimbursementLinks(forExpense: "missing").isEmpty)
 
         // income-A: 30 + 50 = 80 claimed.
         #expect(vm.claimed(forReimbursement: "income-A") == 80)
@@ -784,13 +1038,13 @@ struct AppViewModelTests {
         let dir = TempDataDirectory()
         let vm = makeVM(dir: dir)
         #expect(vm.linkReimbursement(expense: expenseTx("e1", 100), toIncome: incomeTx("inc", 200)))
-        #expect(vm.reimbursementLink(forExpense: "e1")?.amount == 100)
-        #expect(vm.reimbursementLink(forExpense: "e1")?.reimbursementHash == "inc")
+        #expect(vm.reimbursementLinks(forExpense: "e1").first?.amount == 100)
+        #expect(vm.reimbursementLinks(forExpense: "e1").first?.reimbursementHash == "inc")
         #expect(vm.claimed(forReimbursement: "inc") == 100)
         #expect(vm.remaining(forReimbursement: "inc", capacity: 200) == 100)
 
         let vm2 = makeVM(dir: dir)
-        #expect(vm2.reimbursementLink(forExpense: "e1")?.amount == 100)
+        #expect(vm2.reimbursementLinks(forExpense: "e1").first?.amount == 100)
     }
 
     @Test("link caps at remaining pool for partial coverage (US2)")
@@ -798,7 +1052,7 @@ struct AppViewModelTests {
         let dir = TempDataDirectory()
         let vm = makeVM(dir: dir)
         #expect(vm.linkReimbursement(expense: expenseTx("e1", 100), toIncome: incomeTx("inc", 60)))
-        #expect(vm.reimbursementLink(forExpense: "e1")?.amount == 60)
+        #expect(vm.reimbursementLinks(forExpense: "e1").first?.amount == 60)
         #expect(vm.remaining(forReimbursement: "inc", capacity: 60) == 0)
     }
 
@@ -808,22 +1062,71 @@ struct AppViewModelTests {
         let vm = makeVM(dir: dir)
         let inc = incomeTx("inc", 200)
         #expect(vm.linkReimbursement(expense: expenseTx("e1", 150), toIncome: inc))
-        #expect(vm.reimbursementLink(forExpense: "e1")?.amount == 150)
+        #expect(vm.reimbursementLinks(forExpense: "e1").first?.amount == 150)
         #expect(vm.linkReimbursement(expense: expenseTx("e2", 100), toIncome: inc))
-        #expect(vm.reimbursementLink(forExpense: "e2")?.amount == 50)   // only 50 left
+        #expect(vm.reimbursementLinks(forExpense: "e2").first?.amount == 50)   // only 50 left
         #expect(vm.remaining(forReimbursement: "inc", capacity: 200) == 0)
         // Fully claimed → next link rejected.
         #expect(!vm.linkReimbursement(expense: expenseTx("e3", 20), toIncome: inc))
-        #expect(vm.reimbursementLink(forExpense: "e3") == nil)
+        #expect(vm.reimbursementLinks(forExpense: "e3").isEmpty)
     }
 
-    @Test("linking an already-linked expense is rejected (US3)")
-    func linkRejectsDoubleLink() {
+    @Test("linking a fully reimbursed expense to another income is rejected")
+    func linkRejectsFullyReimbursedExpense() {
         let dir = TempDataDirectory()
         let vm = makeVM(dir: dir)
         #expect(vm.linkReimbursement(expense: expenseTx("e1", 50), toIncome: incomeTx("a", 100)))
         #expect(!vm.linkReimbursement(expense: expenseTx("e1", 50), toIncome: incomeTx("b", 100)))
-        #expect(vm.reimbursementLink(forExpense: "e1")?.reimbursementHash == "a")
+        #expect(vm.reimbursementLinks(forExpense: "e1").first?.reimbursementHash == "a")
+    }
+
+    @Test("a second income covers what the first left of an expense")
+    func secondIncomeCoversRemainder() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let expense = expenseTx("e1", 2000)
+        #expect(vm.linkReimbursement(expense: expense, toIncome: incomeTx("a", 40)))
+        #expect(vm.linkReimbursement(expense: expense, toIncome: incomeTx("b", 50)))
+        #expect(vm.reimbursementLinks(forExpense: "e1").map(\.reimbursementHash) == ["a", "b"])
+        #expect(vm.reimbursementLinks(forExpense: "e1").map(\.amount) == [40, 50])
+        #expect(vm.reimbursed(forExpense: "e1") == 90)
+        #expect(vm.unreimbursed(forExpense: "e1", amount: 2000) == 1910)
+    }
+
+    @Test("a link takes only what the expense has left")
+    func linkCapsAtExpenseRemainder() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let expense = expenseTx("e1", 100)
+        #expect(vm.linkReimbursement(expense: expense, toIncome: incomeTx("a", 70)))
+        #expect(vm.linkReimbursement(expense: expense, toIncome: incomeTx("b", 500)))
+        #expect(vm.reimbursementLinks(forExpense: "e1").map(\.amount) == [70, 30])
+        #expect(vm.unreimbursed(forExpense: "e1", amount: 100) == 0)
+        #expect(vm.claimed(forReimbursement: "b") == 30)
+    }
+
+    @Test("unlinking one income leaves the expense's other links in place")
+    func unlinkOnePairKeepsTheOthers() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let expense = expenseTx("e1", 2000)
+        _ = vm.linkReimbursement(expense: expense, toIncome: incomeTx("a", 40))
+        _ = vm.linkReimbursement(expense: expense, toIncome: incomeTx("b", 50))
+        #expect(vm.unlinkReimbursement(expenseHash: "e1", incomeHash: "a"))
+        #expect(vm.reimbursementLinks(forExpense: "e1").map(\.reimbursementHash) == ["b"])
+        #expect(vm.reimbursedExpenseHashes == ["e1"])
+        #expect(vm.claimed(forReimbursement: "a") == 0)
+    }
+
+    @Test("review rows for one expense's two links have distinct ids")
+    func reviewRowsPerPair() {
+        let dir = TempDataDirectory()
+        let vm = makeVM(dir: dir)
+        let expense = expenseTx("e1", 2000)
+        _ = vm.linkReimbursement(expense: expense, toIncome: incomeTx("a", 40))
+        _ = vm.linkReimbursement(expense: expense, toIncome: incomeTx("b", 50))
+        #expect(Set(vm.reimbursementReview.map(\.id)).count == 2)
+        #expect(Set(vm.reimbursementReview.map(\.incomeHash)) == ["a", "b"])
     }
 
     @Test("unlink frees the expense and returns amount to the pool (US12)")
@@ -833,8 +1136,8 @@ struct AppViewModelTests {
         let inc = incomeTx("inc", 200)
         _ = vm.linkReimbursement(expense: expenseTx("e1", 80), toIncome: inc)
         #expect(vm.claimed(forReimbursement: "inc") == 80)
-        #expect(vm.unlinkReimbursement(expenseHash: "e1"))
-        #expect(vm.reimbursementLink(forExpense: "e1") == nil)
+        #expect(vm.unlinkReimbursement(expenseHash: "e1", incomeHash: "inc"))
+        #expect(vm.reimbursementLinks(forExpense: "e1").isEmpty)
         #expect(vm.claimed(forReimbursement: "inc") == 0)
         // Freed → can link again.
         #expect(vm.linkReimbursement(expense: expenseTx("e1", 80), toIncome: inc))
@@ -858,8 +1161,45 @@ struct AppViewModelTests {
         // Only the reimbursed expense row carries the flag.
         #expect(vm.transactionsByDateDesc.filter(\.isReimbursed).count == 1)
 
-        #expect(vm.unlinkReimbursement(expenseHash: txHash))
+        #expect(vm.unlinkReimbursement(expenseHash: txHash, incomeHash: "inc"))
         #expect(try expenseSnap().isReimbursed == false)
+    }
+
+    // MARK: - Reimbursement, income side
+
+    @Test("reimbursementLinks(forIncome:) lists the expenses an income covers, in link order")
+    func reimbursementLinksForIncome() throws {
+        let dir = TempDataDirectory()
+        let links: [String: ReimbursementLink] = [
+            "second": ReimbursementLink(reimbursementHash: "inc", amount: 20,
+                                        linkedAt: Date(timeIntervalSince1970: 2_000)),
+            "first": ReimbursementLink(reimbursementHash: "inc", amount: 10,
+                                       linkedAt: Date(timeIntervalSince1970: 1_000)),
+            "other": ReimbursementLink(reimbursementHash: "other-inc", amount: 5)
+        ]
+        try AtomicJSONFile.save(links, to: dir.file("reimbursements.json"))
+        let vm = makeVM(dir: dir)
+
+        let covered = vm.reimbursementLinks(forIncome: "inc")
+        #expect(covered.map(\.expenseHash) == ["first", "second"])
+        #expect(covered.map(\.link.amount) == [10, 20])
+        #expect(vm.reimbursementLinks(forIncome: "unused").isEmpty)
+    }
+
+    @Test("an income that covers an expense carries the isReimbursed flag until unlinked")
+    func incomeSnapshotFlagFollowsClaims() throws {
+        let dir = TempDataDirectory()
+        let (vm, expense, income) = try makeVMWithExpenseAndIncome(dir: dir)
+
+        func incomeSnap() throws -> TransactionSnapshot {
+            try #require(vm.transactionsByDateDesc.first { $0.id == income.contentHash })
+        }
+
+        #expect(try incomeSnap().isReimbursed == false)
+        #expect(vm.linkReimbursement(expense: expense, toIncome: income))
+        #expect(try incomeSnap().isReimbursed == true)
+        #expect(vm.unlinkReimbursement(expenseHash: expense.contentHash, incomeHash: income.contentHash))
+        #expect(try incomeSnap().isReimbursed == false)
     }
 
     // MARK: - Reimbursement review table (US10)
@@ -905,7 +1245,7 @@ struct AppViewModelTests {
         try AtomicJSONFile.save(links, to: dir.file("reimbursements.json"))
         let vm = makeVM(dir: dir)
 
-        #expect(vm.reimbursementReview.map(\.id) == ["new", "mid", "old"])
+        #expect(vm.reimbursementReview.map(\.expenseHash) == ["new", "mid", "old"])
         // Snapshot amount survives even when no transaction resolves.
         #expect(vm.reimbursementReview.first?.amount == 20)
     }
@@ -919,7 +1259,8 @@ struct AppViewModelTests {
 
         #expect(vm.reimbursementReview.count == 1)
         let row = try #require(vm.reimbursementReview.first)
-        #expect(row.id == expense.contentHash)
+        #expect(row.expenseHash == expense.contentHash)
+        #expect(row.incomeHash == income.contentHash)
         #expect(row.expenseDetails == "COFFEE SHOP")
         #expect(row.expenseAccountName == "Savings")
         #expect(row.sourceDetails == "WORK PAYOUT")

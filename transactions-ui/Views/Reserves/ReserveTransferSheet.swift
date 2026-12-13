@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// A quick-action popup for moving money between a source account and a reserve.
+/// A quick-action popup for moving money between the reservoir and a reserve.
 /// Styled after `ReserveEditSheet`. `Mode` decides the flow direction (which the
-/// arrow points along), the labels, and which side of the arrow each picker sits on:
-///   - `.allocate`  →  [Source] → [Reserve]   (money into the reserve)
-///   - `.release`   →  [Reserve] → [Source]   (money back out to the source)
-/// The reserve is fixed (the card that opened the sheet); only the source is picked.
+/// arrow points along) and the labels:
+///   - `.allocate`  →  [Reservoir] → [Reserve]   (money into the reserve)
+///   - `.release`   →  [Reserve] → [Reservoir]   (money back to the pool)
+/// Both ends are fixed: the reserve is the card that opened the sheet, and the
+/// reservoir is the pool of all non-debt accounts.
+/// A transaction may optionally be linked as provenance (e.g. the paycheque behind
+/// an add); it never sets or limits the amount.
 struct ReserveTransferSheet: View {
     enum Mode {
         case allocate, release
@@ -21,12 +24,11 @@ struct ReserveTransferSheet: View {
     @Environment(AppViewModel.self) private var viewModel
     @Environment(\.dismiss) private var dismiss
 
-    // Selection is tracked by id so the picker doesn't require `Account`
-    // to be Hashable and never holds a stale value copy.
-    @State private var selectedSourceID: UUID?
     @State private var transferAmount: Double = 0
     @State private var errorMessage: String?
     @State private var note: String = ""
+    @State private var linkedTxHash: String?
+    @State private var showTxPicker = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -37,47 +39,45 @@ struct ReserveTransferSheet: View {
         .padding(20)
         .frame(minWidth: 460)
         .presentationBackground(.clear)
+        .sheet(isPresented: $showTxPicker) {
+            TransactionPicker(
+                transactions: viewModel.transactionsByDateDesc,
+                linkedHashes: [],
+                onSelect: { linkedTxHash = $0.id }
+            )
+            .environment(viewModel)
+        }
     }
 
-    // MARK: - Resolved selections
+    // MARK: - Headroom
 
-    private var source: Account? {
-        guard let id = selectedSourceID else { return nil }
-        return viewModel.reservoirSources.first { $0.id == id }
-    }
-
-    /// The headroom for the current selection, or nil until enough is chosen:
-    ///   - allocate: the source's unreserved (free) balance.
-    ///   - release: how much *this* reserve holds *from this* source.
-    private var available: Double? {
+    /// The most this action can move:
+    ///   - allocate: the reservoir's free (unreserved) amount.
+    ///   - release: what this reserve holds.
+    private var available: Double {
         switch mode {
-        case .allocate:
-            guard let source else { return nil }
-            return viewModel.perSourceSummary.first { $0.account.id == source.id }?.unreserved ?? 0
-        case .release:
-            guard let source else { return nil }
-            return amount(reserveID: reserve.id, accountID: source.id, in: viewModel.reservations)
+        case .allocate: return viewModel.reservoirSummary.unreserved
+        case .release:  return held(of: reserve.id, in: viewModel.heldByReserve)
         }
     }
 
     private var canSubmit: Bool {
-        guard source != nil, let available, transferAmount > 0 else { return false }
-        return transferAmount <= available
+        transferAmount > 0 && fits(transferAmount, within: available)
     }
 
     // MARK: - Cards
 
-    // Reserve label + source picker, ordered by flow direction with a tinted arrow.
+    // Reserve and reservoir labels, ordered by flow direction with a tinted arrow.
     private var selectionCard: some View {
         HStack(spacing: 12) {
             if mode == .allocate {
-                sourcePicker
+                reservoirLabel
                 arrow
                 reserveLabel
             } else {
                 reserveLabel
                 arrow
-                sourcePicker
+                reservoirLabel
             }
         }
         .padding(16)
@@ -102,16 +102,12 @@ struct ReserveTransferSheet: View {
             .frame(maxWidth: .infinity)
     }
 
-    private var sourcePicker: some View {
-        Picker("Select Source", selection: $selectedSourceID) {
-            Text("Select Source").tag(UUID?.none)
-            ForEach(viewModel.reservoirSources, id: \.id) { account in
-                Label(account.name, systemImage: account.type.symbol).tag(UUID?.some(account.id))
-            }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .frame(maxWidth: .infinity)
+    // The fixed pool end of the flow.
+    private var reservoirLabel: some View {
+        Label("Reservoir", systemImage: "drop.fill")
+            .font(.callout)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
     }
 
     // Amount field (CAD) + available-headroom caption, mirroring the target card.
@@ -128,17 +124,18 @@ struct ReserveTransferSheet: View {
             .textFieldStyle(.plain)
             .font(.callout)
 
-            if let available {
-                Text(availabilityCaption(available))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            Text(availabilityCaption(available))
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             Divider()
             TextField("Add a note (optional)", text: $note)
                 .textFieldStyle(.plain)
                 .font(.callout)
                 .foregroundStyle(.secondary)
+
+            Divider()
+            transactionField
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -148,10 +145,61 @@ struct ReserveTransferSheet: View {
         )
     }
 
+    /// The optionally linked transaction (for display), when one is chosen.
+    private var linkedTx: TransactionSnapshot? {
+        guard let hash = linkedTxHash else { return nil }
+        return viewModel.transactionsByDateDesc.first { $0.id == hash }
+    }
+
+    // Tappable row that opens the transaction picker; × clears the link.
+    private var transactionField: some View {
+        HStack {
+            Button {
+                showTxPicker = true
+            } label: {
+                HStack {
+                    if let tx = linkedTx {
+                        Image(systemName: "link")
+                            .foregroundStyle(.secondary)
+                        Text(tx.details)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .foregroundStyle(.primary)
+                        Spacer(minLength: 8)
+                        Text(tx.signedAmountText)
+                            .monospacedDigit()
+                            .foregroundStyle(tx.amountTint)
+                    } else {
+                        Text("Link a transaction (optional)")
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if linkedTx != nil {
+                Button {
+                    linkedTxHash = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("Remove the linked transaction")
+            }
+        }
+        .font(.callout)
+    }
+
     private func availabilityCaption(_ available: Double) -> String {
         switch mode {
         case .allocate: return "\(available.formatted(.cad)) free to add"
-        case .release:  return "\(available.formatted(.cad)) allocated here"
+        case .release:  return "\(available.formatted(.cad)) held"
         }
     }
 
@@ -177,15 +225,16 @@ struct ReserveTransferSheet: View {
     }
 
     private func submit() {
-        guard let source else { return }
         let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
         let noteValue = trimmed.isEmpty ? nil : trimmed
         do {
             switch mode {
             case .allocate:
-                try viewModel.claim(amount: transferAmount, from: source, to: reserve, note: noteValue)
+                try viewModel.claim(amount: transferAmount, to: reserve, note: noteValue,
+                                    transactionContentHash: linkedTxHash)
             case .release:
-                try viewModel.release(amount: transferAmount, from: reserve, to: source, note: noteValue)
+                try viewModel.release(amount: transferAmount, from: reserve, note: noteValue,
+                                      transactionContentHash: linkedTxHash)
             }
             dismiss()
         } catch let err as ReserveError {

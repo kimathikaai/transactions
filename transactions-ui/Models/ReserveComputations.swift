@@ -9,7 +9,7 @@ extension Account {
     }
 }
 
-// MARK: - Account computations (over transaction / reservation lists)
+// MARK: - Account computations (over transaction lists)
 
 /// `initialBalance` + Σ effective amount of every transaction on this account.
 func netBalance(of account: Account, transactions: [Transaction]) -> Double {
@@ -19,46 +19,30 @@ func netBalance(of account: Account, transactions: [Transaction]) -> Double {
         .reduce(0) { $0 + $1.effectiveAmount }
 }
 
-/// Σ amount of reservations originating from this account.
-func allotted(for accountID: UUID, reservations: [Reservation]) -> Double {
-    reservations.lazy.filter { $0.accountID == accountID }.reduce(0) { $0 + $1.amount }
+// MARK: - Headroom
+
+/// Whether `amount` fits within `available`, to the cent. Sums of decimal
+/// amounts drift (100.10 + 200.20 = 300.29999…), so an exact `<=` would refuse
+/// moving exactly the amount the UI shows. Shared by the service guards and
+/// the sheets' submit gates so both agree.
+func fits(_ amount: Double, within available: Double) -> Bool {
+    amount <= available + 0.005
 }
 
-/// Reservoir headroom: balance not yet committed to any reserve.
-func free(
-    of account: Account,
-    transactions: [Transaction],
-    reservations: [Reservation]
-) -> Double {
-    netBalance(of: account, transactions: transactions)
-        - allotted(for: account.id, reservations: reservations)
+// MARK: - Reserve computations (over the held-by-reserve map)
+
+/// Amount currently *held* (still reserved, not yet spent) by this reserve:
+/// Σ allocation − Σ release − Σ use. 0 when the reserve holds nothing.
+func held(of reserveID: UUID, in heldByReserve: [UUID: Double]) -> Double {
+    heldByReserve[reserveID] ?? 0
 }
 
-// MARK: - Reserve computations (over reservation list)
-
-/// Σ amount of reservations across all sources for this reserve. Because the
-/// event fold nets allocations minus releases minus uses, this is the
-/// currently *held* (still-reserved, not-yet-spent) amount.
-func total(of reserveID: UUID, reservations: [Reservation]) -> Double {
-    reservations.lazy.filter { $0.reserveID == reserveID }.reduce(0) { $0 + $1.amount }
-}
-
-/// The reservation row for this (reserve, account) pair, if one exists.
-func reservation(
-    reserveID: UUID,
-    accountID: UUID,
-    in reservations: [Reservation]
-) -> Reservation? {
-    reservations.first { $0.reserveID == reserveID && $0.accountID == accountID }
-}
-
-/// Amount allocated to this reserve from the given account, or 0 if none.
-func amount(
-    reserveID: UUID,
-    accountID: UUID,
-    in reservations: [Reservation]
-) -> Double {
-    reservation(reserveID: reserveID, accountID: accountID, in: reservations)?.amount ?? 0
+/// Splits the folded map into reserves that still exist and the IDs of ones
+/// that don't (dropped in memory only; the event log is never rewritten).
+func validateHeld(_ held: [UUID: Double], reserves reserveIDs: Set<UUID>) -> (kept: [UUID: Double], dropped: [UUID]) {
+    let kept = held.filter { reserveIDs.contains($0.key) }
+    let dropped = held.keys.filter { !reserveIDs.contains($0) }.sorted { $0.uuidString < $1.uuidString }
+    return (kept, dropped)
 }
 
 /// Whether this reserve has a meaningful target (> 0). Legacy reserves
@@ -69,20 +53,20 @@ func hasTarget(_ reserve: Reserve) -> Bool {
 
 /// Filled fraction of the progress bar, capped at 1. The card shows
 /// over-target reserves with a full bar plus the literal amounts.
-func progress(of reserve: Reserve, reservations: [Reservation]) -> Double {
+func progress(of reserve: Reserve, heldByReserve: [UUID: Double]) -> Double {
     guard reserve.target > 0 else { return 0 }
-    return min(1, total(of: reserve.id, reservations: reservations) / reserve.target)
+    return min(1, held(of: reserve.id, in: heldByReserve) / reserve.target)
 }
 
-/// True when the reserve's total has reached or passed the target.
-func isAtTarget(_ reserve: Reserve, reservations: [Reservation]) -> Bool {
-    reserve.target > 0 && total(of: reserve.id, reservations: reservations) >= reserve.target
+/// True when the reserve's held amount has reached or passed the target.
+func isAtTarget(_ reserve: Reserve, heldByReserve: [UUID: Double]) -> Bool {
+    reserve.target > 0 && held(of: reserve.id, in: heldByReserve) >= reserve.target
 }
 
 // MARK: - Use computations (over event log)
 
 /// Σ amount of `.use` events for this reserve — cumulative money that was
-/// spent toward the goal. Unlike `total` (held), this never decreases; it is the
+/// spent toward the goal. Unlike `held`, this never decreases; it is the
 /// "spent" sub-segment of the progress bar.
 func used(of reserveID: UUID, events: [ReserveEvent]) -> Double {
     events.lazy
@@ -100,19 +84,19 @@ func usedTransactionIDs(events: [ReserveEvent]) -> Set<String> {
 /// used (spent) = Σallocation − Σrelease. This is invariant to using —
 /// spending merely shifts money from the held sub-segment to the used one —
 /// so the headline percentage does not regress when a goal is spent.
-func filled(of reserve: Reserve, reservations: [Reservation], events: [ReserveEvent]) -> Double {
-    total(of: reserve.id, reservations: reservations) + used(of: reserve.id, events: events)
+func filled(of reserve: Reserve, heldByReserve: [UUID: Double], events: [ReserveEvent]) -> Double {
+    held(of: reserve.id, in: heldByReserve) + used(of: reserve.id, events: events)
 }
 
 /// Filled fraction (held + used) of the progress bar, capped at 1.
-func filledProgress(of reserve: Reserve, reservations: [Reservation], events: [ReserveEvent]) -> Double {
+func filledProgress(of reserve: Reserve, heldByReserve: [UUID: Double], events: [ReserveEvent]) -> Double {
     guard reserve.target > 0 else { return 0 }
-    return min(1, filled(of: reserve, reservations: reservations, events: events) / reserve.target)
+    return min(1, filled(of: reserve, heldByReserve: heldByReserve, events: events) / reserve.target)
 }
 
 /// True when held + used has reached or passed the target.
-func isAtFilledTarget(_ reserve: Reserve, reservations: [Reservation], events: [ReserveEvent]) -> Bool {
-    reserve.target > 0 && filled(of: reserve, reservations: reservations, events: events) >= reserve.target
+func isAtFilledTarget(_ reserve: Reserve, heldByReserve: [UUID: Double], events: [ReserveEvent]) -> Bool {
+    reserve.target > 0 && filled(of: reserve, heldByReserve: heldByReserve, events: events) >= reserve.target
 }
 
 /// Filter an account list down to the reservoir-eligible subset.
@@ -124,39 +108,22 @@ func reservoirSources(_ accounts: [Account]) -> [Account] {
 
 /// Fraction of a balance that is reserved, clamped to [0, 1]. A non-positive
 /// balance yields 1 when anything is reserved (over-committed → full bar), else
-/// 0. Shared by the reservoir summary and per-source rows so the edge behavior
-/// is defined once.
+/// 0. Used by the reservoir summary bar.
 func reservedFraction(reserved: Double, balance: Double) -> Double {
     guard balance > 0 else { return reserved > 0 ? 1 : 0 }
     return min(max(reserved / balance, 0), 1)
 }
 
-// MARK: - Event-log fold (source of truth → derived reservations)
+// MARK: - Event-log fold (source of truth → derived held amounts)
 
-/// Fold an append-only `ReserveEvent` log into the net-amount `[Reservation]`
-/// array the rest of the app consumes. Allocations add; releases and uses
-/// subtract, per (reserveID, accountID) pair. Pairs whose net falls below 0.005
-/// are dropped (fully released/spent). Each derived reservation's `updatedAt` is
-/// the latest event date for that pair.
-func foldEvents(_ events: [ReserveEvent]) -> [Reservation] {
-    struct Key: Hashable { let reserve: UUID; let account: UUID }
-    var running: [Key: (amount: Double, latest: Date)] = [:]
-
+/// Fold the append-only `ReserveEvent` log into each reserve's held amount.
+/// Allocations add; releases and uses subtract. Reserves whose net falls below
+/// 0.005 are dropped (fully released/spent).
+func foldEvents(_ events: [ReserveEvent]) -> [UUID: Double] {
+    var running: [UUID: Double] = [:]
     for event in events {
-        let key = Key(reserve: event.reserveID, account: event.accountID)
         let delta = event.type == .allocation ? event.amount : -event.amount
-        let previous = running[key]
-        let latest = previous.map { Swift.max($0.latest, event.date) } ?? event.date
-        running[key] = ((previous?.amount ?? 0) + delta, latest)
+        running[event.reserveID, default: 0] += delta
     }
-
-    return running.compactMap { key, value in
-        guard value.amount >= 0.005 else { return nil }
-        return Reservation(
-            amount: value.amount,
-            updatedAt: value.latest,
-            reserveID: key.reserve,
-            accountID: key.account
-        )
-    }
+    return running.filter { $0.value >= 0.005 }
 }

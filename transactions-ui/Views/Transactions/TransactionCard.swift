@@ -11,30 +11,54 @@ private let transactionCardDateFormatter: DateFormatter = {
     return fmt
 }()
 
+/// "Mar 2" for the link glyph's tooltip, in UTC like the row date.
+private let transactionCardShortDateFormatter: DateFormatter = {
+    let fmt = DateFormatter()
+    fmt.dateFormat = "MMM d"
+    fmt.timeZone = TimeZone(identifier: "UTC")
+    return fmt
+}()
+
 /// A transaction row. The category (icon + label) is a dedicated `Button` that opens
 /// the Change Category modal via `onCategoryTap` and highlights in its category color
-/// on hover; the rest of the row (date, meta) is split into two `Menu`s presenting the
-/// shared row actions, and the whole row keeps its subtle hover + right-click context
-/// menu. The category must live *outside* any `Menu` because a sub-tap inside a
-/// `.menuStyle(.button)` label does not fire reliably.
+/// on hover; a left-click on the rest of the row (date, meta) opens the edit modal via
+/// `onTap`. The whole row keeps its subtle hover, and a right-click opens the shared
+/// row actions as a context menu.
 struct TransactionCard<Actions: View>: View {
     @Environment(AppViewModel.self) private var viewModel
     let snapshot: TransactionSnapshot
     /// Invoked on a left-click of the category region — opens the recategorize modal.
     let onCategoryTap: () -> Void
-    /// The row's action items, shared by both flanking menus and the context menu.
+    /// Invoked on a left-click of the link glyph — opens the modal at Links.
+    let onLinkTap: () -> Void
+    /// Invoked on a left-click anywhere else on the row — opens the edit modal.
+    let onTap: () -> Void
+    /// The row's action items, shown in the right-click context menu.
     @ViewBuilder let menuActions: () -> Actions
+
+    /// Floor for the details text, so a long note can never squeeze it out.
+    private let detailsMinWidth: CGFloat = 80
+    /// Cap for the notes column; it truncates beyond this. Lifted while hovering.
+    private let notesMaxWidth: CGFloat = 160
+    /// Cap for the details while hovering a row with notes; shorter details hug their text.
+    private let detailsHoverMaxWidth: CGFloat = 240
+
+    /// Turns the compact hover layout below on or off. Off for now; the row's hover
+    /// highlight is unaffected.
+    private let isHoverLayoutEnabled = false
+
+    /// While hovering, the row shows only date, category symbol, details and notes, so
+    /// the details get the freed width (still one line, so row heights stay fixed).
+    @State private var isHovering = false
 
     var body: some View {
         HStack(spacing: 8) {
-            Menu { menuActions() } label: {
+            Button(action: onTap) {
                 dateCell
                     .frame(maxHeight: .infinity)
                     .contentShape(.rect)
             }
-                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.leading, 4)
 
@@ -50,19 +74,18 @@ struct TransactionCard<Actions: View>: View {
             .buttonStyle(.plain)
             .hoverHighlight(in: .rect(cornerRadius: 4), color: categoryHoverColor, opacity: 0.15)
 
-            Menu { menuActions() } label: {
+            Button(action: onTap) {
                 metaCell
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .contentShape(.rect)
             }
-                .menuStyle(.button)
                 .buttonStyle(.plain)
-                .menuIndicator(.hidden)
                 .frame(maxWidth: .infinity)
                 .padding(.trailing, 4)
         }
         .contentShape(.rect(cornerRadius: 6))
         .hoverHighlight(in: .rect(cornerRadius: 6))
+        .onHover { isHovering = isHoverLayoutEnabled && $0 }
         .contextMenu { menuActions() }
     }
 
@@ -81,33 +104,45 @@ struct TransactionCard<Actions: View>: View {
                 .foregroundStyle(categoryColor)
                 .frame(width: 24)
 
-            Text(snapshot.effectiveCategory.map { categoryLabel(category: $0, subcategory: snapshot.effectiveSubcategory) } ?? "Uncategorized")
-                .font(.caption)
-                .fontWeight(.medium)
-                .foregroundStyle(snapshot.effectiveCategory == nil ? .secondary : .primary)
-                .frame(width: 120, alignment: .leading)
-                .lineLimit(1)
+            if !isHovering {
+                Text(snapshot.effectiveCategory.map { categoryLabel(category: $0, subcategory: snapshot.effectiveSubcategory) } ?? "Uncategorized")
+                    .font(.caption)
+                    .fontWeight(.medium)
+                    .foregroundStyle(snapshot.effectiveCategory == nil ? .secondary : .primary)
+                    .frame(width: 120, alignment: .leading)
+                    .lineLimit(1)
+            }
         }
     }
 
     private var metaCell: some View {
         HStack(spacing: 8) {
-            Text(snapshot.accountName ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 110, alignment: .leading)
-                .lineLimit(1)
+            if !isHovering {
+                Text(snapshot.accountName ?? "")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 110, alignment: .leading)
+                    .lineLimit(1)
+            }
 
-            Text(snapshot.details)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+            // Details + notes share the row's flexible space. Details always keeps at least
+            // `detailsMinWidth` and fills whatever is left; notes are capped at
+            // `notesMaxWidth`. Notes get first claim (higher layout priority), but SwiftUI
+            // reserves details' minimum first, so a long note truncates before details do.
+            // While hovering a row with notes, it flips: details hug their text up to
+            // `detailsHoverMaxWidth` and claim it first, and the uncapped notes take the rest.
+            if isHovering, notes != nil {
+                MaxWidthLayout(maxWidth: detailsHoverMaxWidth) { detailsText }
+                    .layoutPriority(1)
+            } else {
+                detailsText
+                    .frame(minWidth: detailsMinWidth, maxWidth: .infinity, alignment: .leading)
+            }
 
-            // Edited notes, when present. A leading "|" separates the note from
-            // the details; fixed-width so it never crowds out the details or amount,
-            // truncating with an ellipsis. Italic distinguishes it from the details
-            // text; the full note is available on hover.
-            if let notes = snapshot.notes, !notes.isEmpty {
+            // Edited notes, when present. A leading "|" separates the note from the
+            // details, truncating with an ellipsis. Italic distinguishes it from the
+            // details text; the full note is available on hover.
+            if let notes {
                 HStack(spacing: 6) {
                     Text("|")
                         .font(.caption)
@@ -119,33 +154,57 @@ struct TransactionCard<Actions: View>: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .frame(width: 160, alignment: .leading)
+                .frame(maxWidth: isHovering ? nil : notesMaxWidth, alignment: .leading)
+                .layoutPriority(isHovering ? 0 : 1)
                 .help(notes)
             }
 
-            Spacer()
+            linkGlyph
 
-            statusIcons
-                .frame(width: 30, alignment: .trailing)
+            if !isHovering {
+                statusIcons
+                    .frame(width: 30, alignment: .trailing)
 
-            Text(formattedAmount)
-                .font(.caption)
-                .fontWeight(.semibold)
-                .monospacedDigit()
-                .foregroundStyle(amountColor)
+                Text(snapshot.signedAmountText)
+                    .font(.caption)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(snapshot.amountTint)
+                    .fixedSize()   // never compress or wrap the amount
+                    .layoutPriority(2)
+            }
         }
     }
 
+    private var detailsText: some View {
+        Text(snapshot.details)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .help(snapshot.details)
+    }
+
+    /// The edited note, or nil when absent or empty.
+    private var notes: String? {
+        guard let notes = snapshot.notes, !notes.isEmpty else { return nil }
+        return notes
+    }
+
     /// Quiet trailing status glyphs describing what happened to this amount:
-    /// green u-turn = reimbursed, orange pencil = edited. Both render when a row
+    /// green u-turn = reimbursed (an expense paid back, or an income that pays
+    /// expenses back), orange pencil = edited. Both render when a row
     /// is both; the fixed-width slot keeps the amount column aligned when empty.
+    private var reimbursedLabel: String {
+        snapshot.effectiveType == .income ? "Covers reimbursements" : "Reimbursed"
+    }
+
     @ViewBuilder private var statusIcons: some View {
         HStack(spacing: 3) {
             if snapshot.isReimbursed {
                 Image(systemName: "arrow.uturn.backward")
                     .foregroundStyle(Color.income)
-                    .help("Reimbursed")
-                    .accessibilityLabel("Reimbursed")
+                    .help(reimbursedLabel)
+                    .accessibilityLabel(reimbursedLabel)
             }
             if snapshot.isEdited {
                 Image(systemName: "pencil")
@@ -161,6 +220,34 @@ struct TransactionCard<Actions: View>: View {
             }
         }
         .font(.caption)
+    }
+
+    /// The link glyph, a button that opens Links (accent for a transfer link).
+    /// Kept outside `statusIcons` because those hide while hovering, and this
+    /// one has to stay under the pointer to be clicked and show its tooltip.
+    @ViewBuilder private var linkGlyph: some View {
+        if snapshot.isLinked {
+            Button(action: onLinkTap) {
+                Image(systemName: "link")
+                    .foregroundStyle(snapshot.hasTransferLink ? Color.accentColor : .secondary)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .help(linkHelp)
+            .accessibilityLabel("Linked")
+        }
+    }
+
+    /// "Linked to TFSA · Mar 2 · $500.00" for one live link, else "N links".
+    private var linkHelp: String {
+        let live = viewModel.links(for: snapshot.id).filter(\.isLive)
+        guard live.count == 1,
+              let counterpart = viewModel.transaction(withHash: live[0].counterpartHash)
+        else { return "\(live.count) links" }
+        let account = viewModel.account(id: counterpart.accountID)?.name ?? "—"
+        let date = transactionCardShortDateFormatter.string(from: counterpart.date)
+        return "Linked to \(account) · \(date) · \(counterpart.effectiveAmount.formatted(.cad))"
     }
 
     private var categorySymbol: String {
@@ -194,23 +281,22 @@ struct TransactionCard<Actions: View>: View {
         }
         return categoryName
     }
+}
 
-    private var formattedAmount: String {
-        let value = abs(snapshot.effectiveAmount)
-        let formatted = value.formatted(.cad)
-        switch snapshot.effectiveType {
-        case .expense, .transfer_out:
-            return "-\(formatted)"
-        case .income, .transfer_in:
-            return formatted
-        }
+/// Proposes at most `maxWidth` to its single subview and hugs the result. Unlike
+/// `.frame(maxWidth:)`, which grows to fill its cap, short content stays short.
+private struct MaxWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
     }
 
-    private var amountColor: Color {
-        switch snapshot.effectiveType {
-        case .income: .income
-        case .expense: .expense
-        case .transfer_in, .transfer_out: .gray
-        }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? .infinity, maxWidth), height: proposal.height)
     }
 }

@@ -1,10 +1,12 @@
 import Foundation
 
-/// Immutable append-only ledger entry for a single reserve movement.
-/// Allocations add to the derived per-(reserve,account) balance; releases and
+/// Append-only ledger entry for a single reserve movement.
+/// Reserves draw from and return to the reservoir as a whole (no source
+/// account). Allocations add to the reserve's derived held balance; releases and
 /// uses subtract from it. A use additionally links a real expense
 /// transaction (via `transactionContentHash`) — it records money that was saved
-/// and then actually spent toward the goal. The sum of all events is the single
+/// and then actually spent toward the goal. Allocations and releases may link a
+/// transaction too, as provenance only (e.g. the paycheque behind an add). The sum of all events is the single
 /// source of truth for reservations. Persisted as one element of `reserveEvents.json`.
 enum ReserveEventType: String, Codable {
     case allocation
@@ -35,20 +37,20 @@ struct ReserveEvent: Codable, Identifiable, Equatable, Hashable {
     let id: UUID
     var date: Date
     var reserveID: UUID
-    var accountID: UUID
     var type: ReserveEventType
     var amount: Double
     var note: String?
-    /// contentHash of the linked expense transaction; set only on `.use`
-    /// events. Persisted as-is (no denormalized snapshot) and resolved to a live
-    /// transaction at display time — a dangling hash renders as "(unlinked)".
+    /// contentHash of the linked transaction. Required on `.use` (the expense
+    /// spent); optional provenance on `.allocation`/`.release`, settable and
+    /// clearable in place via `ReserveEventStore.setLink`. Persisted as-is (no
+    /// denormalized snapshot) and resolved to a live transaction at display
+    /// time — a dangling hash renders as "(unlinked)".
     var transactionContentHash: String?
 
     init(
         id: UUID = UUID(),
         date: Date = .now,
         reserveID: UUID,
-        accountID: UUID,
         type: ReserveEventType,
         amount: Double,
         note: String? = nil,
@@ -57,7 +59,6 @@ struct ReserveEvent: Codable, Identifiable, Equatable, Hashable {
         self.id = id
         self.date = date
         self.reserveID = reserveID
-        self.accountID = accountID
         self.type = type
         self.amount = amount
         self.note = note
@@ -65,15 +66,16 @@ struct ReserveEvent: Codable, Identifiable, Equatable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, date, reserveID, accountID, type, amount, note, transactionContentHash
+        case id, date, reserveID, type, amount, note, transactionContentHash
     }
 
+    /// Only listed keys are read, so a legacy `accountID` key (pre-pool events)
+    /// is ignored; the next save drops it from the file.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id        = try c.decode(UUID.self, forKey: .id)
         date      = try c.decode(Date.self, forKey: .date)
         reserveID = try c.decode(UUID.self, forKey: .reserveID)
-        accountID = try c.decode(UUID.self, forKey: .accountID)
         type      = try c.decode(ReserveEventType.self, forKey: .type)
         amount    = try c.decode(Double.self, forKey: .amount)
         note      = try c.decodeIfPresent(String.self, forKey: .note)
@@ -85,7 +87,6 @@ struct ReserveEvent: Codable, Identifiable, Equatable, Hashable {
         try c.encode(id,        forKey: .id)
         try c.encode(date,      forKey: .date)
         try c.encode(reserveID, forKey: .reserveID)
-        try c.encode(accountID, forKey: .accountID)
         try c.encode(type,      forKey: .type)
         try c.encode(amount,    forKey: .amount)
         try c.encodeIfPresent(note, forKey: .note)

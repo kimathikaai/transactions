@@ -25,8 +25,9 @@ struct DebugPanelView: View {
                 categoryBrokenEditsSection
                 categoryStructuralSection
                 categoryStaleRefsSection
-                danglingUseLinksSection
+                danglingReserveLinksSection
                 danglingReimbursementLinksSection
+                danglingTransactionLinksSection
                 storePathSection
                 resetSection
 
@@ -214,23 +215,23 @@ struct DebugPanelView: View {
         }
     }
 
-    private var danglingUseLinksSection: some View {
+    private var danglingReserveLinksSection: some View {
         section(
-            title: "Dangling use links",
-            description: "Use activity whose linked transaction no longer resolves."
+            title: "Dangling reserve links",
+            description: "Reserve activity whose linked transaction no longer resolves."
         ) {
-            let items = viewModel.danglingUseLinks
+            let items = viewModel.danglingReserveLinks
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Spacer()
                     Button("Copy") {
-                        copyString(DebugValidationClipboard.danglingUseLinksJSON(items))
+                        copyString(DebugValidationClipboard.danglingReserveLinksJSON(items))
                     }
                     .buttonStyle(.bordered)
                     .disabled(items.isEmpty)
                 }
                 if items.isEmpty {
-                    Text("No dangling use links.").font(.caption).foregroundStyle(.secondary)
+                    Text("No dangling reserve links.").font(.caption).foregroundStyle(.secondary)
                 } else {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(items) { link in
@@ -238,7 +239,8 @@ struct DebugPanelView: View {
                                 Text(String(link.contentHash.prefix(8)))
                                     .font(.caption.monospaced())
                                 Spacer()
-                                Text(link.reserveName).font(.caption).foregroundStyle(.secondary)
+                                Text("\(link.type.rawValue) · \(link.reserveName)")
+                                    .font(.caption).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -285,6 +287,41 @@ struct DebugPanelView: View {
         case (true, true):  return "expense + source missing"
         case (true, false): return "expense missing"
         default:            return "source missing"
+        }
+    }
+
+    private var danglingTransactionLinksSection: some View {
+        section(
+            title: "Dangling transaction links",
+            description: "Manual links where one side no longer resolves. They stay until unlinked in the transaction's Links section."
+        ) {
+            let items = viewModel.danglingLinks
+            if items.isEmpty {
+                Text("No dangling transaction links.").font(.caption).foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(items.count) links reference missing transactions")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    ForEach(items) { link in
+                        HStack(spacing: 12) {
+                            Text("\(link.hashA.prefix(8)) ↔ \(link.hashB.prefix(8))")
+                                .font(.caption.monospaced())
+                            Spacer()
+                            Text(missingLabel(for: link)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func missingLabel(for link: TransactionLink) -> String {
+        switch (viewModel.transaction(withHash: link.hashA) == nil,
+                viewModel.transaction(withHash: link.hashB) == nil) {
+        case (true, true):  return "both missing"
+        case (true, false): return "\(link.hashA.prefix(8)) missing"
+        default:            return "\(link.hashB.prefix(8)) missing"
         }
     }
 

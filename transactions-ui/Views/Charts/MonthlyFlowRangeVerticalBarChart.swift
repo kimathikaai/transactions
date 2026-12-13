@@ -1,19 +1,16 @@
 import Charts
 import SwiftUI
 
-/// A vertical, 120pt-wide variant of `MonthlyFlowRangeBarChart`: the same income/expense
-/// month-range control rotated 90°. Months run down the Y axis (newest at the top), bars grow
-/// horizontally from the zero rule (income right, expenses left), and the range summary sits
-/// underneath. It scrolls vertically, showing `visibleMonths` at a time.
+/// A vertical monthly income/expense bar chart that doubles as the month-range control for the
+/// Transactions page. Months run down the Y axis (newest at the top), bars grow horizontally
+/// from the zero rule (income right, expenses left), and the range summary sits underneath.
+/// It scrolls vertically, showing `visibleMonths` at a time.
 ///
-/// Not wired into the app yet — exercised via its `#Preview` only. Deliberately a standalone
-/// copy (no shared types with the horizontal chart), so its private helpers mirror that file.
-///
-/// Selection mechanics are identical to the horizontal chart: plain click selects one month
-/// (the anchor); plain-clicking the sole selection resets to the full range; shift+click
-/// (macOS) extends from the anchor. The row under the pointer is resolved via
-/// `.chartYSelection` on the integer month-index axis, and hovering brightens it. There is no
-/// hover date pill or guide line.
+/// Selection: plain click selects one month (the anchor); plain-clicking the sole selection
+/// resets to the full range; shift+click (macOS) extends from the anchor. The row under the
+/// pointer is resolved via `.chartYSelection` on the integer month-index axis. Hovering
+/// brightens that row, outlines its bars in cream, and previews the month in the summary
+/// panel (taking precedence over the committed range). There is no hover date pill or guide line.
 ///
 /// Precondition: `globalStart <= startMonth <= endMonth <= globalEnd`, and the global range
 /// spans at least two months.
@@ -33,8 +30,12 @@ struct MonthlyFlowRangeVerticalBarChart: View {
     /// `.chartYSelection`. `nil` when not hovering. Snapped to a whole index by `snappedIndex`.
     @State private var selectedIndex: Double?
 
-    /// The month the cursor is currently over. Drives the hover highlight only.
-    private var hoveredMonth: Date? { snappedIndex(selectedIndex).map { metrics[$0].month } }
+    /// The row index the cursor is currently over, or `nil` when not hovering a row.
+    private var hoveredIndex: Int? { snappedIndex(selectedIndex) }
+
+    /// The month the cursor is currently over. Drives the hover highlight, the hover outline,
+    /// and the summary panel preview.
+    private var hoveredMonth: Date? { hoveredIndex.map { metrics[$0].month } }
 
     /// The `startMonth` value this view last committed itself, so an external range change
     /// (Reset button, data reload) can be told apart from our own commit.
@@ -44,11 +45,13 @@ struct MonthlyFlowRangeVerticalBarChart: View {
     /// `visibleMonths` are in view (newest at the top).
     @State private var scrollPosition: Double = 0
 
-    /// How many months are visible at once before you scroll.
-    private let visibleMonths = 16
+    /// How many months are visible at once before you scroll. Also sets the plot height
+    /// (`visibleMonths * rowHeight`), so callers with less vertical room pass fewer.
+    var visibleMonths: Int = 16
 
     private let rowHeight: CGFloat = 20
-    private let width: CGFloat = 140
+    /// Fixed column width; `nil` fills the width the parent proposes (e.g. a sized card).
+    var width: CGFloat? = 140
 
     // MARK: - Body
 
@@ -57,9 +60,9 @@ struct MonthlyFlowRangeVerticalBarChart: View {
             chart
             Divider()
             RangeSummaryPanel(
-                summary: Self.summary(metrics: metrics, start: startMonth, end: endMonth),
-                start: startMonth,
-                end: endMonth
+                summary: Self.summary(metrics: metrics, start: panelRange.start, end: panelRange.end),
+                start: panelRange.start,
+                end: panelRange.end
             )
         }
         .frame(width: width)
@@ -77,6 +80,13 @@ struct MonthlyFlowRangeVerticalBarChart: View {
         .onChange(of: metrics.count) { seedScroll() }
     }
 
+    /// The months the summary panel reports: the hovered month takes precedence over the
+    /// committed range, so you can explore other months without changing the selection.
+    private var panelRange: (start: Date, end: Date) {
+        if let hoveredMonth { return (hoveredMonth, hoveredMonth) }
+        return (startMonth, endMonth)
+    }
+
     // MARK: - Chart
 
     private var chart: some View {
@@ -87,6 +97,7 @@ struct MonthlyFlowRangeVerticalBarChart: View {
                 .foregroundStyle(Color.gray.opacity(0.4))
                 .lineStyle(StrokeStyle(lineWidth: 1))
         }
+        .chartOverlay { proxy in hoverOutline(proxy) }
         .chartForegroundStyleScale(
             domain: FlowCategory.allCases,
             range: FlowCategory.allCases.map(\.color)
@@ -102,14 +113,16 @@ struct MonthlyFlowRangeVerticalBarChart: View {
         .chartScrollPosition(y: $scrollPosition)
         .chartLegend(.hidden)
         .frame(height: CGFloat(visibleMonths) * rowHeight)
-        // Same approach as the horizontal chart: `.chartYSelection` + a plain tap gesture,
-        // neither of which swallows the scroll drag.
+        // `.chartYSelection` + a plain tap gesture, neither of which swallows the scroll drag
+        // (a hit-testing `.chartOverlay` rectangle would).
         .chartYSelection(value: $selectedIndex)
         .onTapGesture { handleTap(snappedIndex(selectedIndex).map(month(at:))) }
     }
 
     /// Explicit `xStart`/`xEnd` spans from zero: with both axes numeric, a plain
     /// `BarMark(x:y:)` is drawn as a vertical column, not a horizontal bar.
+    /// Only each bar's outer end is rounded, so both sit flat against the zero axis
+    /// (`.cornerRadius(0)` drops the default rounding the clip shape can't undo).
     @ChartContentBuilder
     private var barMarks: some ChartContent {
         ForEach(Array(metrics.enumerated()), id: \.offset) { index, flow in
@@ -117,8 +130,10 @@ struct MonthlyFlowRangeVerticalBarChart: View {
                 xStart: .value("Zero", 0),
                 xEnd: .value("Income", flow.income),
                 y: .value("Month", Double(index)),
-                height: 12
+                height: .fixed(barHeight)
             )
+            .cornerRadius(0)
+            .clipShape(UnevenRoundedRectangle(bottomTrailingRadius: barEndRadius, topTrailingRadius: barEndRadius))
             .foregroundStyle(by: .value("Type", FlowCategory.income))
             .opacity(barOpacity(flow.month))
 
@@ -126,12 +141,65 @@ struct MonthlyFlowRangeVerticalBarChart: View {
                 xStart: .value("Zero", 0),
                 xEnd: .value("Expense", -flow.expense),
                 y: .value("Month", Double(index)),
-                height: 12
+                height: .fixed(barHeight)
             )
+            .cornerRadius(0)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: barEndRadius, bottomLeadingRadius: barEndRadius))
             .foregroundStyle(by: .value("Type", FlowCategory.expenses))
             .opacity(barOpacity(flow.month))
         }
     }
+
+    /// Corner radius of a bar's outer (away-from-zero) end.
+    private let barEndRadius: CGFloat = 4
+
+    /// A cream outline around the hovered row's bars (expense end to income end), so the
+    /// hovered month stays visible even inside a full-opacity selected range. Drawn in a
+    /// `.chartOverlay` rather than as an `.annotation`: annotation `targetSize` reports zero
+    /// for these marks, so the outline would collapse to a dot. Hit testing is off so the
+    /// overlay doesn't swallow hover, taps, or the scroll drag.
+    private func hoverOutline(_ proxy: ChartProxy) -> some View {
+        GeometryReader { geometry in
+            if let rect = hoverOutlineRect(proxy: proxy, geometry: geometry) {
+                RoundedRectangle(cornerRadius: barEndRadius + hoverOutlinePadding)
+                    .stroke(Self.hoverOutlineColor, lineWidth: 2)
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(false)
+    }
+
+    /// The hovered row's bar extent in overlay coordinates, padded by `hoverOutlinePadding`.
+    /// `ChartProxy` positions are relative to the full scrollable plot, and the plot frame's
+    /// origin shifts with the scroll offset, so their sum lands on the visible row.
+    private func hoverOutlineRect(proxy: ChartProxy, geometry: GeometryProxy) -> CGRect? {
+        guard let index = hoveredIndex,
+              let plotFrame = proxy.plotFrame,
+              let left = proxy.position(forX: -metrics[index].expense),
+              let right = proxy.position(forX: metrics[index].income),
+              let centerY = proxy.position(forY: Double(index))
+        else { return nil }
+
+        let origin = geometry[plotFrame].origin
+        let barsRect = CGRect(
+            x: origin.x + left,
+            y: origin.y + centerY - barHeight / 2,
+            width: right - left,
+            height: barHeight
+        )
+        return barsRect.insetBy(dx: -hoverOutlinePadding, dy: -hoverOutlinePadding)
+    }
+
+    /// Thickness of each income/expense bar.
+    private let barHeight: CGFloat = 12
+
+    /// Gap between the hovered row's bars and its outline.
+    private let hoverOutlinePadding: CGFloat = 2
+
+    /// Creamy yellow used for the hover outline.
+    private static let hoverOutlineColor = Color(red: 0.98, green: 0.88, blue: 0.55)
 
     @ChartContentBuilder
     private var netLine: some ChartContent {
@@ -233,11 +301,11 @@ struct MonthlyFlowRangeVerticalBarChart: View {
         Calendar.current.dateInterval(of: .month, for: date)?.start ?? date
     }
 
-    // MARK: - Pure logic (copied from MonthlyFlowRangeBarChart)
+    // MARK: - Pure logic (unit-tested)
 
     /// Plain: a single month `(tapped, tapped)`. Extend: the ordered inclusive span of
     /// `anchor`/`tapped`. Both clamped to `globalStart...globalEnd`; never empty.
-    private static func resolveRange(
+    static func resolveRange(
         anchor: Date,
         tapped: Date,
         extend: Bool,
@@ -253,14 +321,14 @@ struct MonthlyFlowRangeVerticalBarChart: View {
 
     /// Sum income/expense/net over months in `start...end` inclusive, with per-month
     /// averages (zero when nothing matches).
-    private static func summary(metrics: [MonthlyMetric], start: Date, end: Date) -> VerticalFlowSummary {
+    static func summary(metrics: [MonthlyMetric], start: Date, end: Date) -> FlowSummary {
         let matched = metrics.filter { $0.month >= start && $0.month <= end }
         let income = matched.reduce(0) { $0 + $1.income }
         let expense = matched.reduce(0) { $0 + $1.expense }
         let net = matched.reduce(0) { $0 + $1.net }
         let count = matched.count
         let divisor = Double(max(count, 1))
-        return VerticalFlowSummary(
+        return FlowSummary(
             income: income,
             expense: expense,
             net: net,
@@ -272,9 +340,8 @@ struct MonthlyFlowRangeVerticalBarChart: View {
     }
 }
 
-/// Summed and averaged flow figures over a selected month range. A private copy of
-/// `FlowSummary` (which is internal to the horizontal chart's file).
-private struct VerticalFlowSummary {
+/// Summed and averaged flow figures over a selected month range.
+struct FlowSummary {
     let income: Double
     let expense: Double
     let net: Double
@@ -293,7 +360,7 @@ private struct VerticalFlowSummary {
 /// selection (wraps for ranges) plus summed Inc / Exp / Net rows. Hovering (macOS) swaps the
 /// figures to per-month averages for multi-month ranges.
 private struct RangeSummaryPanel: View {
-    let summary: VerticalFlowSummary
+    let summary: FlowSummary
     let start: Date
     let end: Date
 
@@ -355,8 +422,8 @@ private struct RangeSummaryPanel: View {
 
 // MARK: - Flow category
 
-/// Income / Expenses / Net styling. A file-private copy of the enum in
-/// `MonthlyFlowRangeBarChart.swift`, plus short labels for the narrow panel.
+/// Income / Expenses / Net styling, plus short labels for the narrow panel. A file-private
+/// copy of the same enum in `MonthlyFlowBarChart.swift` (that one is file-private too).
 private enum FlowCategory: String, CaseIterable, Plottable {
     case income = "Income"
     case expenses = "Expenses"

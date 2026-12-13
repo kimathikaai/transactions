@@ -2,8 +2,8 @@ import SwiftUI
 
 /// A read-only sheet showing the activity ledger for a single reserve — the same
 /// rows as the Reserves page's global Activity section, filtered to just this
-/// reserve. Reuses `ActivityContent` unchanged; the per-row delete on `.use`
-/// rows stays functional. Styled after `ReserveUseSheet` (footer with a single
+/// reserve. Reuses `ActivityContent` unchanged; clicking a row opens its
+/// `ReserveActivityDetailSheet` on top of this one. Styled after `ReserveUseSheet` (footer with a single
 /// dismiss button, clear presentation background).
 struct ReserveActivitySheet: View {
     let reserve: Reserve
@@ -20,10 +20,7 @@ struct ReserveActivitySheet: View {
         VStack(alignment: .leading, spacing: 16) {
             ScrollView {
                 SectionContainer(title: "Activity") {
-                    ActivityContent(
-                        rows: rows,
-                        onDelete: { viewModel.deleteReserveEvent(id: $0) }
-                    )
+                    ActivityContent(rows: rows)
                 }
             }
 
@@ -46,13 +43,12 @@ struct ReserveActivitySheet: View {
     let dir = FileManager.default.temporaryDirectory
         .appendingPathComponent("preview-\(UUID())", isDirectory: true)
     let reserve = Reserve(name: "Vacation", emoji: "🏖️", colorHex: "", target: 5_000, tagline: "")
-    let accountID = UUID()
     let eventStore = ReserveEventStore(fileURL: dir.appendingPathComponent("reserveEvents.json"))
     try? eventStore.append(ReserveEvent(
-        reserveID: reserve.id, accountID: accountID, type: .allocation, amount: 1_240
+        reserveID: reserve.id, type: .allocation, amount: 1_240
     ))
     try? eventStore.append(ReserveEvent(
-        reserveID: reserve.id, accountID: accountID, type: .release, amount: 200
+        reserveID: reserve.id, type: .release, amount: 200
     ))
     let vm = AppViewModel(
         accountStore: AccountStore(fileURL: dir.appendingPathComponent("accounts.json")),

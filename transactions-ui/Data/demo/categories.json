@@ -406,7 +406,9 @@
     "displayName" : "Rent",
     "id" : "cat_6dccb090-89df-4e92-b0df-1a6be4069c48",
     "parent" : "cat_310cfb31-6658-4dd0-a8c8-3b0e6f2fd3b7",
-    "patterns" : [],
+    "patterns" : [
+        "RENT PAYMENT"
+    ],
     "symbol" : "house.fill",
     "transactionType" : "expense"
   },

@@ -20,11 +20,17 @@ struct CommittedDataDecodesTests {
         _ = try AtomicJSONFile.load([Reserve].self, from: DataPaths.reservesFile(for: .demo))
     }
 
-    @Test func reservationsFileDecodes() throws {
-        _ = try AtomicJSONFile.load([Reservation].self, from: DataPaths.reservationsFile(for: .demo))
+    @Test func reserveEventsFileDecodes() throws {
+        let events = try AtomicJSONFile.load([ReserveEvent].self, from: DataPaths.reserveEventsFile(for: .demo))
+        #expect((events ?? []).isEmpty == false)
     }
 
     @Test func editsFileDecodes() throws {
         _ = try AtomicJSONFile.load([String: TransactionEdit].self, from: DataPaths.editsFile(for: .demo))
+    }
+
+    @Test func linksFileDecodes() throws {
+        let file = try AtomicJSONFile.load(LinksFile.self, from: DataPaths.linksFile(for: .demo))
+        #expect(file != nil)
     }
 }
