@@ -83,6 +83,9 @@ struct PatternExplorerPage: View {
         let snapshots = viewModel.transactionsByDateDesc
         isSearching = true
         let outcome = await PatternMatcher.search(pattern: lastValidPattern, in: snapshots.map(\.details))
+        // A search can finish just as a newer one starts; its result is stale, and
+        // the newer task owns `results` and the spinner.
+        if Task.isCancelled { return }
         switch outcome {
         case .matched(let rows):
             results = rows.map { PatternMatch(snapshot: snapshots[$0.index], ranges: $0.ranges) }
