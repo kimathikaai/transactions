@@ -100,22 +100,33 @@ struct PatternExplorerPage: View {
 
     // MARK: - Sections
 
+    /// The pill fills the row. The spinner and count keep fixed widths so the pill's
+    /// edge doesn't jump while typing: the spinner fades instead of leaving the layout,
+    /// and the count reserves the width of its widest value ("M of M").
     private var header: some View {
-        HStack(spacing: 8) {
+        let total = viewModel.transactionsByDateDesc.count
+        return HStack(spacing: 8) {
             searchPill
-            Spacer(minLength: 0)
-            if isSearching {
-                ProgressView()
-                    .controlSize(.small)
-            }
-            Text("\(results.count) of \(viewModel.transactionsByDateDesc.count) transactions")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
+            ProgressView()
+                .controlSize(.small)
+                .opacity(isSearching ? 1 : 0)
+            countText("\(total) of \(total) transactions")
+                .hidden()
+                .overlay(alignment: .trailing) {
+                    countText("\(results.count) of \(total) transactions")
+                }
         }
     }
 
-    /// Mirrors the Transactions page search pill.
+    private func countText(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .monospacedDigit()
+    }
+
+    /// Styled like the Transactions page search pill, with trailing padding so the
+    /// clear button sits inside the capsule.
     private var searchPill: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -134,8 +145,9 @@ struct PatternExplorerPage: View {
             }
         }
         .padding(.leading, 10)
+        .padding(.trailing, 6)
         .padding(.vertical, 5)
-        .frame(maxWidth: 620)
+        .frame(maxWidth: .infinity)
         .glassEffect(in: Capsule())
     }
 
