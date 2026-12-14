@@ -131,7 +131,7 @@ struct PatternExplorerPage: View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Regex pattern…", text: $query)
+            TextField("Enter a regex to match descriptions, e.g. coffee|cafe", text: $query)
                 .textFieldStyle(.plain)
                 .font(.body)
             if !query.isEmpty {
@@ -171,9 +171,11 @@ struct PatternExplorerPage: View {
     }
 }
 
-/// A read-only row: date → account → details (matches highlighted) → amount,
-/// in `TransactionCard`'s column order. No click, hover or context menu.
+/// A read-only row: date → rules' category → account → details (matches
+/// highlighted) → amount, in `TransactionCard`'s column order. No click, hover
+/// or context menu.
 private struct PatternMatchRow: View {
+    @Environment(AppViewModel.self) private var viewModel
     let snapshot: TransactionSnapshot
     /// Where the pattern matched, computed by the background search.
     let ranges: [Range<String.Index>]
@@ -184,6 +186,8 @@ private struct PatternMatchRow: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 80, alignment: .leading)
+
+            ruleCategoryCell
 
             Text(snapshot.accountName ?? "")
                 .font(.caption)
@@ -206,6 +210,33 @@ private struct PatternMatchRow: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 4)
+    }
+
+    /// The import-time (rules') pick, not the effective category: this page is about
+    /// what the patterns match, so manual recategorizations are ignored. Styled like
+    /// `TransactionCard`'s category cell.
+    private var ruleCategoryCell: some View {
+        let category = snapshot.transaction.category.flatMap { viewModel.category(id: $0) }
+        return HStack(spacing: 8) {
+            Image(systemName: category?.symbol ?? "questionmark.circle.fill")
+                .foregroundStyle(category.map { Color(hex: $0.color) } ?? .secondary)
+                .frame(width: 24)
+            Text(ruleCategoryLabel ?? "Uncategorized")
+                .font(.caption)
+                .fontWeight(.medium)
+                .foregroundStyle(category == nil ? .secondary : .primary)
+                .frame(width: 120, alignment: .leading)
+                .lineLimit(1)
+        }
+    }
+
+    /// "Category · Subcategory", falling back to raw ids for unknown entries.
+    private var ruleCategoryLabel: String? {
+        guard let categoryID = snapshot.transaction.category else { return nil }
+        let categoryName = viewModel.category(id: categoryID)?.displayName ?? categoryID.rawValue
+        guard let subID = snapshot.transaction.subcategory else { return categoryName }
+        let subName = viewModel.subcategory(id: subID)?.displayName ?? subID.rawValue
+        return "\(categoryName) · \(subName)"
     }
 
     /// Details in secondary, with each match in bold primary. Zero-width
