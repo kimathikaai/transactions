@@ -9,66 +9,103 @@ private let patternRowDateFormatter: DateFormatter = {
     return fmt
 }()
 
+/// One transaction that matched the current pattern, with where it matched.
+private struct PatternMatch: Identifiable {
+    let snapshot: TransactionSnapshot
+    let ranges: [Range<String.Index>]
+    var id: String { snapshot.id }
+}
+
+/// What a search depends on: a new pattern or a data reload restarts it.
+private struct SearchKey: Equatable {
+    let pattern: String
+    let dataVersion: Int
+}
+
 /// Read-only scratchpad for trying regex patterns against every transaction's raw
-/// details, matched the way `ImportPipeline` matches category patterns. An invalid
-/// pattern keeps the last valid results on screen and shows the error underneath.
+/// details, matched the way `ImportPipeline` matches category patterns. Matching
+/// runs off the main thread with a time budget, so a runaway pattern can't freeze
+/// the window. An invalid or too-slow pattern keeps the last results on screen and
+/// shows the error underneath.
 struct PatternExplorerPage: View {
     @Environment(AppViewModel.self) private var viewModel
     @State private var query = ""
-    /// The most recent query that compiled; nil means "show everything".
-    @State private var lastValidRegex: NSRegularExpression?
+    /// The most recent query that compiled; empty means "show everything".
+    @State private var lastValidPattern = ""
+    /// The compile error for the current query, if it doesn't compile.
     @State private var errorMessage: String?
+    /// The last search ran out of budget before checking every row.
+    @State private var searchTooSlow = false
+    @State private var results: [PatternMatch] = []
+    @State private var isSearching = false
+
+    private static let tooSlowMessage = "Pattern too slow — stopped after 2 seconds"
 
     var body: some View {
-        let all = viewModel.transactionsByDateDesc
-        let matches = matches(in: all)
-
         VStack(alignment: .leading, spacing: 20) {
             SectionContainer(title: "Patterns") {
                 VStack(spacing: 8) {
-                    header(matchCount: matches.count, totalCount: all.count)
-                    if let errorMessage {
-                        Text(errorMessage)
+                    header
+                    if let message = errorMessage ?? (searchTooSlow ? Self.tooSlowMessage : nil) {
+                        Text(message)
                             .font(.caption)
                             .foregroundStyle(.red)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     Divider()
-                    results(matches)
+                    resultsList
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(20)
         .onChange(of: query, initial: true) { applyQuery() }
+        .task(id: SearchKey(pattern: lastValidPattern, dataVersion: viewModel.dataVersion)) {
+            await runSearch()
+        }
     }
 
     // MARK: - Matching
 
     private func applyQuery() {
         switch PatternMatcher.compile(query) {
-        case .success(let regex):
-            lastValidRegex = regex
+        case .success:
+            lastValidPattern = query
             errorMessage = nil
         case .failure(let error):
             errorMessage = error.message
         }
     }
 
-    /// Rows to show. Filters with the cheap `isMatch`; highlight ranges are
-    /// computed per row, only for rows the lazy list actually builds.
-    private func matches(in snapshots: [TransactionSnapshot]) -> [TransactionSnapshot] {
-        guard let regex = lastValidRegex else { return snapshots }
-        return snapshots.filter { PatternMatcher.isMatch(regex, in: $0.details) }
+    /// Runs the current pattern in the background. SwiftUI cancels this task when
+    /// the pattern or data changes, which stops the old search mid-match.
+    private func runSearch() async {
+        let snapshots = viewModel.transactionsByDateDesc
+        isSearching = true
+        let outcome = await PatternMatcher.search(pattern: lastValidPattern, in: snapshots.map(\.details))
+        switch outcome {
+        case .matched(let rows):
+            results = rows.map { PatternMatch(snapshot: snapshots[$0.index], ranges: $0.ranges) }
+            searchTooSlow = false
+        case .tooSlow:
+            searchTooSlow = true
+        case .cancelled:
+            return   // a newer search has taken over
+        }
+        isSearching = false
     }
 
     // MARK: - Sections
 
-    private func header(matchCount: Int, totalCount: Int) -> some View {
+    private var header: some View {
         HStack(spacing: 8) {
             searchPill
             Spacer(minLength: 0)
-            Text("\(matchCount) of \(totalCount) transactions")
+            if isSearching {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text("\(results.count) of \(viewModel.transactionsByDateDesc.count) transactions")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .monospacedDigit()
@@ -100,8 +137,8 @@ struct PatternExplorerPage: View {
     }
 
     @ViewBuilder
-    private func results(_ matches: [TransactionSnapshot]) -> some View {
-        if matches.isEmpty, lastValidRegex != nil {
+    private var resultsList: some View {
+        if results.isEmpty, !lastValidPattern.isEmpty, !isSearching {
             Text("No matches")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -109,8 +146,8 @@ struct PatternExplorerPage: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(matches) { snapshot in
-                        PatternMatchRow(snapshot: snapshot, regex: lastValidRegex)
+                    ForEach(results) { match in
+                        PatternMatchRow(snapshot: match.snapshot, ranges: match.ranges)
                     }
                 }
                 .padding(.trailing, 8)
@@ -123,8 +160,8 @@ struct PatternExplorerPage: View {
 /// in `TransactionCard`'s column order. No click, hover or context menu.
 private struct PatternMatchRow: View {
     let snapshot: TransactionSnapshot
-    /// The active pattern; nil (empty query) means no highlights.
-    let regex: NSRegularExpression?
+    /// Where the pattern matched, computed by the background search.
+    let ranges: [Range<String.Index>]
 
     var body: some View {
         HStack(spacing: 8) {
@@ -161,8 +198,7 @@ private struct PatternMatchRow: View {
     private var highlightedDetails: AttributedString {
         var text = AttributedString(snapshot.details)
         text.foregroundColor = .secondary
-        guard let regex else { return text }
-        for range in PatternMatcher.matchRanges(of: regex, in: snapshot.details) where !range.isEmpty {
+        for range in ranges where !range.isEmpty {
             guard let attributedRange = Range(range, in: text) else { continue }
             text[attributedRange].foregroundColor = .primary
             text[attributedRange].inlinePresentationIntent = .stronglyEmphasized

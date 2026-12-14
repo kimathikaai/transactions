@@ -55,11 +55,58 @@ struct PatternMatcherTests {
         #expect(ranges.first?.isEmpty == true)
     }
 
-    @Test("isMatch mirrors the pipeline's firstMatch test, zero-width included")
-    func isMatchMirrorsFirstMatch() {
-        #expect(PatternMatcher.isMatch(regex("globex"), in: "PAY GLOBEX CORP"))
-        #expect(PatternMatcher.isMatch(regex("^"), in: "GLOBEX"))
-        #expect(!PatternMatcher.isMatch(regex("xyz"), in: "GLOBEX CORP"))
+    // MARK: - Background search
+
+    /// Catastrophic backtracking for `(a+)+$`: exponential in the run of a's.
+    private let runawayPattern = "(a+)+$"
+    private let runawayText = String(repeating: "a", count: 40) + "X"
+
+    @Test("Search returns the matching rows with their ranges")
+    func searchReturnsMatchingRowsWithRanges() async {
+        let texts = ["BANANA", "GLOBEX", "AN"]
+        guard case .matched(let rows) = await PatternMatcher.search(pattern: "an", in: texts) else {
+            Issue.record("expected matches")
+            return
+        }
+        #expect(rows.map(\.index) == [0, 2])
+        #expect(rows.map(\.ranges.count) == [2, 1])
+    }
+
+    @Test("Search with an empty pattern returns every row, unhighlighted")
+    func searchWithEmptyPatternReturnsEveryRow() async {
+        let outcome = await PatternMatcher.search(pattern: "", in: ["A", "B"])
+        #expect(outcome == .matched([PatternRowMatch(index: 0, ranges: []), PatternRowMatch(index: 1, ranges: [])]))
+    }
+
+    @Test("Search counts zero-width matches, like the pipeline")
+    func searchCountsZeroWidthMatches() async {
+        guard case .matched(let rows) = await PatternMatcher.search(pattern: "^", in: ["X"]) else {
+            Issue.record("expected matches")
+            return
+        }
+        #expect(rows.count == 1)
+        #expect(rows.first?.ranges.count == 1)
+        #expect(rows.first?.ranges.first?.isEmpty == true)
+    }
+
+    @Test("A runaway pattern is stopped when the budget runs out")
+    func runawayPatternStopsWithinBudget() async {
+        let start = ContinuousClock.now
+        let outcome = await PatternMatcher.search(pattern: runawayPattern, in: [runawayText], budget: .milliseconds(100))
+        #expect(outcome == .tooSlow)
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
+    @Test("A cancelled search stops promptly")
+    func cancelledSearchStops() async {
+        let pattern = runawayPattern
+        let text = runawayText
+        let start = ContinuousClock.now
+        let task = Task { await PatternMatcher.search(pattern: pattern, in: [text], budget: .seconds(60)) }
+        try? await Task.sleep(for: .milliseconds(50))
+        task.cancel()
+        #expect(await task.value == .cancelled)
+        #expect(ContinuousClock.now - start < .seconds(5))
     }
 
     @Test("Ranges land on the right characters in non-ASCII text")
