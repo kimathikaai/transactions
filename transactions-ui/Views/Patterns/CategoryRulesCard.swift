@@ -50,11 +50,14 @@ struct CategoryRulesCard: View {
                         .font(.caption.monospaced())
                         .lineLimit(1)
                         .help(row.pattern)
-                    Text(name)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .help(name)
+                    HStack(spacing: 4) {
+                        typeGlyph(row.transactionType)
+                        Text("· \(name)")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .help(name)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -68,5 +71,20 @@ struct CategoryRulesCard: View {
         }
         .buttonStyle(.plain)
         .hoverHighlight(in: .rect(cornerRadius: 6))
+    }
+
+    /// The rule's transaction type as a tinted arrow: money out (expense, red),
+    /// money in (income, green), or between accounts (transfer, grey — the
+    /// amount tints the Transactions list uses).
+    private func typeGlyph(_ type: TransactionType) -> some View {
+        let (symbol, tint): (String, Color) = switch type {
+        case .expense: ("arrow.up.right", .expense)
+        case .income: ("arrow.down.left", .income)
+        case .transfer_in, .transfer_out: ("arrow.left.arrow.right", .gray)
+        }
+        return Image(systemName: symbol)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .help(type.displayName)
     }
 }

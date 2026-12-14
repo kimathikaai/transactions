@@ -82,9 +82,9 @@ struct DebugValidationClipboardTests {
     @Test("ruleOverlapsJSON: invalid patterns, rules with the winner flagged, and transactions")
     func ruleOverlapsJSONIncludesRulesAndTransactions() throws {
         let rules = [
-            CategoryRuleRow(id: 0, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", pattern: "CAFE("),
-            CategoryRuleRow(id: 1, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", pattern: "CAFE"),
-            CategoryRuleRow(id: 2, categoryName: "Food", subcategoryName: "Dining", symbol: "cup", color: "#000", pattern: "ROYAL"),
+            CategoryRuleRow(id: 0, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE("),
+            CategoryRuleRow(id: 1, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE"),
+            CategoryRuleRow(id: 2, categoryName: "Food", subcategoryName: "Dining", symbol: "cup", color: "#000", transactionType: .expense, pattern: "ROYAL"),
         ]
         let report = RuleOverlapReport(
             invalid: [InvalidRule(ruleIndex: 0, message: "bad pattern")],

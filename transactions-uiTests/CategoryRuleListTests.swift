@@ -43,6 +43,12 @@ struct CategoryRuleListTests {
         #expect(first?.color == "#F00")
     }
 
+    @Test("Rows carry the transaction type their root category belongs to")
+    func rowsCarryTransactionType() {
+        let rows = CategoryRuleList.rows(from: catalog)
+        #expect(rows.map(\.transactionType) == [.expense, .expense, .expense, .income])
+    }
+
     @Test("Leaves without patterns and orphan leaves produce no rows")
     func rowsSkipLeavesWithoutPatternsAndOrphans() {
         let rows = CategoryRuleList.rows(from: catalog)

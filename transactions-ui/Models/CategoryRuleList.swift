@@ -10,6 +10,8 @@ struct CategoryRuleRow: Identifiable, Equatable {
     let subcategoryName: String
     let symbol: String
     let color: String
+    /// The root's type — the only rows the pipeline tries this pattern on.
+    let transactionType: TransactionType
     let pattern: String
 }
 
@@ -28,6 +30,7 @@ enum CategoryRuleList {
                 subcategoryName: byID[rule.subcategory.rawValue]?.displayName ?? rule.subcategory.rawValue,
                 symbol: root?.symbol ?? "questionmark.circle.fill",
                 color: root?.color ?? "",
+                transactionType: rule.txType,
                 pattern: rule.pattern
             )
         }
