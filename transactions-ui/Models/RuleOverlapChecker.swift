@@ -62,7 +62,9 @@ nonisolated enum RuleOverlapChecker {
         for rule in rules {
             switch PatternMatcher.compile(rule.pattern) {
             case .success(let regex?): compiled.append((rule, regex))
-            case .success(nil): continue   // blank pattern; the seed tests forbid these
+            // `compile` treats "" as "no query", but the pipeline's NSRegularExpression
+            // rejects it, so an empty pattern is a dead rule like any invalid one.
+            case .success(nil): invalid.append(InvalidRule(ruleIndex: rule.index, message: "Empty pattern"))
             case .failure(let error): invalid.append(InvalidRule(ruleIndex: rule.index, message: error.message))
             }
         }

@@ -80,6 +80,12 @@ struct RuleOverlapCheckerTests {
         #expect(result?.groups == [OverlapGroup(ruleIndices: [1, 2], rowIDs: ["r1"])])
     }
 
+    @Test("An empty pattern is reported invalid, as the pipeline can't compile it")
+    func emptyPatternIsReportedInvalid() async {
+        let result = await report([rule(0, .expense, "coffee", "")], [row("r1", "CAFE", .expense)])
+        #expect(result?.invalid == [InvalidRule(ruleIndex: 0, message: "Empty pattern")])
+    }
+
     @Test("Groups sort by transaction count, then by first rule")
     func groupsSortedByCountThenRuleOrder() async {
         let result = await report(
