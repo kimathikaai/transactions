@@ -78,4 +78,31 @@ struct DebugValidationClipboardTests {
     func staleEmpty() {
         #expect(DebugValidationClipboard.staleRefsJSON([]) == "[]")
     }
+
+    @Test("ruleOverlapsJSON: invalid patterns, rules with the winner flagged, and transactions")
+    func ruleOverlapsJSONIncludesRulesAndTransactions() throws {
+        let rules = [
+            CategoryRuleRow(id: 0, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", pattern: "CAFE("),
+            CategoryRuleRow(id: 1, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", pattern: "CAFE"),
+            CategoryRuleRow(id: 2, categoryName: "Food", subcategoryName: "Dining", symbol: "cup", color: "#000", pattern: "ROYAL"),
+        ]
+        let report = RuleOverlapReport(
+            invalid: [InvalidRule(ruleIndex: 0, message: "bad pattern")],
+            groups: [OverlapGroup(ruleIndices: [1, 2], rowIDs: ["r1"])]
+        )
+        let transactions = ["r1": ["date": "Jan 2, 2026", "details": "CAFE ROYAL", "amount": "-$4.50"]]
+
+        let json = DebugValidationClipboard.ruleOverlapsJSON(report, rules: rules, transactions: transactions)
+        let object = try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        let invalid = try #require(object["invalidPatterns"] as? [[String: String]])
+        #expect(invalid == [["category": "Food · Coffee", "message": "bad pattern", "pattern": "CAFE("]])
+        let overlaps = try #require(object["overlaps"] as? [[String: Any]])
+        let groupRules = try #require(overlaps.first?["rules"] as? [[String: String]])
+        #expect(groupRules == [
+            ["category": "Food · Coffee", "pattern": "CAFE", "wins": "true"],
+            ["category": "Food · Dining", "pattern": "ROYAL", "wins": "false"],
+        ])
+        let groupTransactions = try #require(overlaps.first?["transactions"] as? [[String: String]])
+        #expect(groupTransactions == [transactions["r1"]!])
+    }
 }

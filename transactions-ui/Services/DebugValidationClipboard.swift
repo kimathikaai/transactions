@@ -54,6 +54,39 @@ enum DebugValidationClipboard {
         return encode(objects)
     }
 
+    /// The Rule overlaps check as one object: invalid patterns, then each overlap
+    /// group's rules (the first wins today) and transactions. `rules` is indexed by
+    /// pipeline position (`CategoryRuleRow.id`); `transactions` maps row id →
+    /// `{date, details, amount}`.
+    static func ruleOverlapsJSON(
+        _ report: RuleOverlapReport,
+        rules: [CategoryRuleRow],
+        transactions: [String: [String: String]]
+    ) -> String {
+        func category(_ index: Int) -> String {
+            guard rules.indices.contains(index) else { return "" }
+            return "\(rules[index].categoryName) · \(rules[index].subcategoryName)"
+        }
+        func pattern(_ index: Int) -> String {
+            rules.indices.contains(index) ? rules[index].pattern : ""
+        }
+        let object: [String: Any] = [
+            "invalidPatterns": report.invalid.map {
+                ["category": category($0.ruleIndex), "message": $0.message, "pattern": pattern($0.ruleIndex)]
+            },
+            "overlaps": report.groups.map { group -> [String: Any] in
+                [
+                    "rules": group.ruleIndices.enumerated().map { position, index in
+                        ["category": category(index), "pattern": pattern(index), "wins": position == 0 ? "true" : "false"]
+                    },
+                    "transactions": group.rowIDs.compactMap { transactions[$0] },
+                ]
+            },
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
+        return String(data: data, encoding: .utf8) ?? "{}"
+    }
+
     // MARK: - Private
 
     private static func encode(_ objects: [[String: String]]) -> String {

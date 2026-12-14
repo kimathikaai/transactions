@@ -25,6 +25,7 @@ struct DebugPanelView: View {
                 categoryBrokenEditsSection
                 categoryStructuralSection
                 categoryStaleRefsSection
+                ruleOverlapsSection
                 danglingReserveLinksSection
                 danglingReimbursementLinksSection
                 danglingTransactionLinksSection
@@ -183,6 +184,15 @@ struct DebugPanelView: View {
                     }
                 }
             }
+        }
+    }
+
+    private var ruleOverlapsSection: some View {
+        section(
+            title: "Rule overlaps",
+            description: "Transactions matched by patterns from more than one subcategory. Patterns must be mutually exclusive."
+        ) {
+            RuleOverlapsContent()
         }
     }
 
