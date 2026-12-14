@@ -22,6 +22,12 @@ enum PatternMatcher {
         }
     }
 
+    /// Whether `regex` matches `text` at all — the pipeline's own `firstMatch`
+    /// test. Cheap enough to filter every transaction on each keystroke.
+    static func isMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+
     /// Every match of `regex` in `text`, in order. Zero-width matches (e.g. `^`)
     /// are included, so a non-empty result means the text matches.
     static func matchRanges(of regex: NSRegularExpression, in text: String) -> [Range<String.Index>] {

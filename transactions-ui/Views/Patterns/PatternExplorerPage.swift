@@ -9,13 +9,6 @@ private let patternRowDateFormatter: DateFormatter = {
     return fmt
 }()
 
-/// One transaction that matched the current pattern, with where it matched.
-private struct PatternMatch: Identifiable {
-    let snapshot: TransactionSnapshot
-    let ranges: [Range<String.Index>]
-    var id: String { snapshot.id }
-}
-
 /// Read-only scratchpad for trying regex patterns against every transaction's raw
 /// details, matched the way `ImportPipeline` matches category patterns. An invalid
 /// pattern keeps the last valid results on screen and shows the error underneath.
@@ -62,14 +55,11 @@ struct PatternExplorerPage: View {
         }
     }
 
-    private func matches(in snapshots: [TransactionSnapshot]) -> [PatternMatch] {
-        guard let regex = lastValidRegex else {
-            return snapshots.map { PatternMatch(snapshot: $0, ranges: []) }
-        }
-        return snapshots.compactMap { snap in
-            let ranges = PatternMatcher.matchRanges(of: regex, in: snap.details)
-            return ranges.isEmpty ? nil : PatternMatch(snapshot: snap, ranges: ranges)
-        }
+    /// Rows to show. Filters with the cheap `isMatch`; highlight ranges are
+    /// computed per row, only for rows the lazy list actually builds.
+    private func matches(in snapshots: [TransactionSnapshot]) -> [TransactionSnapshot] {
+        guard let regex = lastValidRegex else { return snapshots }
+        return snapshots.filter { PatternMatcher.isMatch(regex, in: $0.details) }
     }
 
     // MARK: - Sections
@@ -110,7 +100,7 @@ struct PatternExplorerPage: View {
     }
 
     @ViewBuilder
-    private func results(_ matches: [PatternMatch]) -> some View {
+    private func results(_ matches: [TransactionSnapshot]) -> some View {
         if matches.isEmpty, lastValidRegex != nil {
             Text("No matches")
                 .font(.caption)
@@ -119,8 +109,8 @@ struct PatternExplorerPage: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 4) {
-                    ForEach(matches) { match in
-                        PatternMatchRow(snapshot: match.snapshot, ranges: match.ranges)
+                    ForEach(matches) { snapshot in
+                        PatternMatchRow(snapshot: snapshot, regex: lastValidRegex)
                     }
                 }
                 .padding(.trailing, 8)
@@ -133,7 +123,8 @@ struct PatternExplorerPage: View {
 /// in `TransactionCard`'s column order. No click, hover or context menu.
 private struct PatternMatchRow: View {
     let snapshot: TransactionSnapshot
-    let ranges: [Range<String.Index>]
+    /// The active pattern; nil (empty query) means no highlights.
+    let regex: NSRegularExpression?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -170,7 +161,8 @@ private struct PatternMatchRow: View {
     private var highlightedDetails: AttributedString {
         var text = AttributedString(snapshot.details)
         text.foregroundColor = .secondary
-        for range in ranges where !range.isEmpty {
+        guard let regex else { return text }
+        for range in PatternMatcher.matchRanges(of: regex, in: snapshot.details) where !range.isEmpty {
             guard let attributedRange = Range(range, in: text) else { continue }
             text[attributedRange].foregroundColor = .primary
             text[attributedRange].inlinePresentationIntent = .stronglyEmphasized

@@ -55,6 +55,13 @@ struct PatternMatcherTests {
         #expect(ranges.first?.isEmpty == true)
     }
 
+    @Test("isMatch mirrors the pipeline's firstMatch test, zero-width included")
+    func isMatchMirrorsFirstMatch() {
+        #expect(PatternMatcher.isMatch(regex("globex"), in: "PAY GLOBEX CORP"))
+        #expect(PatternMatcher.isMatch(regex("^"), in: "GLOBEX"))
+        #expect(!PatternMatcher.isMatch(regex("xyz"), in: "GLOBEX CORP"))
+    }
+
     @Test("Ranges land on the right characters in non-ASCII text")
     func unicodeRangesAreCorrect() {
         #expect(matched("paris", "CAFÉ ☕ PARIS") == ["PARIS"])
