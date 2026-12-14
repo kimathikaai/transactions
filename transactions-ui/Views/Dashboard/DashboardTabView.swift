@@ -4,6 +4,7 @@ import SwiftUI
 private enum DashboardTab: String {
     case transactions
     case categories
+    case patterns
     case accounts
     case reserves
     #if DEBUG
@@ -33,6 +34,9 @@ struct DashboardTabView: View {
             }
             Tab("Categories", systemImage: "square.grid.2x2", value: DashboardTab.categories) {
                 PageContainer { CategoriesPanelView() }
+            }
+            Tab("Patterns", systemImage: "text.magnifyingglass", value: DashboardTab.patterns) {
+                PageContainer { PatternExplorerPage() }
             }
             #if DEBUG
             Tab("Developer", systemImage: "hammer", value: DashboardTab.debug) {
