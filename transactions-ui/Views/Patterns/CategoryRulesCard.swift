@@ -39,25 +39,24 @@ struct CategoryRulesCard: View {
     private func ruleRow(_ row: CategoryRuleRow) -> some View {
         let name = "\(row.categoryName) · \(row.subcategoryName)"
         return Button { onSelect(row.pattern) } label: {
+            // Two lines so both get the full row width: the pattern (the point of
+            // this table) on top, its category in a smaller font underneath.
             HStack(spacing: 8) {
                 Image(systemName: row.symbol)
                     .foregroundStyle(row.color.isEmpty ? Color.secondary : Color(hex: row.color))
                     .frame(width: 24)
-                Text(name)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                    .frame(minWidth: 70, alignment: .leading)
-                    .help(name)
-                Spacer(minLength: 0)
-                // Patterns are the point of this table: they claim width first,
-                // and the name truncates instead.
-                Text(row.pattern)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-                    .help(row.pattern)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.pattern)
+                        .font(.caption.monospaced())
+                        .lineLimit(1)
+                        .help(row.pattern)
+                    Text(name)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(name)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 4)
             .padding(.vertical, 6)
