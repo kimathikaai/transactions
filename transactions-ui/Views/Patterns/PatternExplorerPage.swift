@@ -42,8 +42,8 @@ struct PatternExplorerPage: View {
     private static let tooSlowMessage = "Pattern too slow — stopped after 2 seconds"
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            SectionContainer(title: "Patterns") {
+        HStack(alignment: .top, spacing: 12) {
+            SectionContainer(title: "Matches") {
                 VStack(spacing: 8) {
                     header
                     if let message = errorMessage ?? (searchTooSlow ? Self.tooSlowMessage : nil) {
@@ -57,6 +57,10 @@ struct PatternExplorerPage: View {
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
+
+            CategoryRulesCard(activePattern: query, onSelect: { query = $0 })
+                .frame(width: 340)
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(20)
         .onChange(of: query, initial: true) { applyQuery() }
@@ -100,55 +104,16 @@ struct PatternExplorerPage: View {
 
     // MARK: - Sections
 
-    /// The pill fills the row. The spinner and count keep fixed widths so the pill's
-    /// edge doesn't jump while typing: the spinner fades instead of leaving the layout,
-    /// and the count reserves the width of its widest value ("M of M").
+    /// The pill fills the row; the spinner fades in place rather than leaving the
+    /// layout, so the pill's edge doesn't jump while typing.
     private var header: some View {
-        let total = viewModel.transactionsByDateDesc.count
-        return HStack(spacing: 8) {
-            searchPill
+        HStack(spacing: 8) {
+            PatternsSearchPill(placeholder: "Enter a regex to match descriptions, e.g. coffee|cafe", text: $query)
             ProgressView()
                 .controlSize(.small)
                 .opacity(isSearching ? 1 : 0)
-            countText("\(total) of \(total) transactions")
-                .hidden()
-                .overlay(alignment: .trailing) {
-                    countText("\(results.count) of \(total) transactions")
-                }
+            PatternsCountLabel(count: results.count, total: viewModel.transactionsByDateDesc.count, noun: "transactions")
         }
-    }
-
-    private func countText(_ text: String) -> some View {
-        Text(text)
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .monospacedDigit()
-    }
-
-    /// Styled like the Transactions page search pill, with trailing padding so the
-    /// clear button sits inside the capsule.
-    private var searchPill: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-            TextField("Enter a regex to match descriptions, e.g. coffee|cafe", text: $query)
-                .textFieldStyle(.plain)
-                .font(.body)
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 6)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity)
-        .glassEffect(in: Capsule())
     }
 
     @ViewBuilder
@@ -171,9 +136,9 @@ struct PatternExplorerPage: View {
     }
 }
 
-/// A read-only row: date → rules' category → account → details (matches
-/// highlighted) → amount, in `TransactionCard`'s column order. No click, hover
-/// or context menu.
+/// A read-only row: date → rules' category → details (matches highlighted) →
+/// amount, in `TransactionCard`'s column order minus the account (dropped so
+/// details stay readable beside the Rules card). No click, hover or context menu.
 private struct PatternMatchRow: View {
     @Environment(AppViewModel.self) private var viewModel
     let snapshot: TransactionSnapshot
@@ -188,12 +153,6 @@ private struct PatternMatchRow: View {
                 .frame(width: 80, alignment: .leading)
 
             ruleCategoryCell
-
-            Text(snapshot.accountName ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(width: 110, alignment: .leading)
-                .lineLimit(1)
 
             Text(highlightedDetails)
                 .font(.caption)
