@@ -83,21 +83,29 @@ struct CategorySeedDecodesTests {
         }
     }
 
-    @Test("No pattern is shared across leaves (auto-classification stays unambiguous)")
+    @Test("Both transfer roots have patterned leaves (transfers are detected only by patterns)")
+    func transferRootsHavePatternedLeaves() throws {
+        let cats = try loadSeed()
+        for type in [TransactionType.transfer_in, .transfer_out] {
+            let root = try #require(cats.first { $0.parent == nil && $0.transactionType == type })
+            #expect(cats.contains { $0.parent == root.id && !$0.patterns.isEmpty },
+                    "\(root.displayName) has no patterned subcategory")
+        }
+    }
+
+    @Test("No pattern is shared across leaves, except one Transfer In and one Transfer Out leaf")
     func patternsAreUniqueAcrossLeaves() throws {
         let cats = try loadSeed()
         // Match-time is case-insensitive, so compare normalized to catch
         // patterns that would ambiguously claim the same rows across two leaves.
-        var ownerByPattern: [String: String] = [:]
-        for c in cats {
-            for pattern in c.patterns {
-                let key = pattern.lowercased()
-                if let existing = ownerByPattern[key] {
-                    Issue.record("pattern \"\(pattern)\" is claimed by both \(existing) and \(c.displayName)")
-                } else {
-                    ownerByPattern[key] = c.displayName
-                }
-            }
+        // A transfer pattern may sit under both transfer roots: debit rows only try
+        // Transfer Out rules and credit rows only Transfer In, so they never compete.
+        let ownersByPattern = Dictionary(grouping: cats.flatMap { c in c.patterns.map { ($0.lowercased(), c) } },
+                                         by: \.0).mapValues { $0.map(\.1) }
+        let transferPair: Set<TransactionType> = [.transfer_in, .transfer_out]
+        for (pattern, owners) in ownersByPattern where owners.count > 1 {
+            if owners.count == 2, Set(owners.map(\.transactionType)) == transferPair { continue }
+            Issue.record("pattern \"\(pattern)\" is claimed by \(owners.map(\.displayName).joined(separator: ", "))")
         }
     }
 }

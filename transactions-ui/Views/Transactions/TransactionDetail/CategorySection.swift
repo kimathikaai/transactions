@@ -123,14 +123,16 @@ struct CategorySection: View {
 
     // MARK: Live writes
 
-    /// Re-couple the category to the new type (transfers lock to their root;
-    /// expense/income drop a now-invalid category), then save both in one write.
+    /// Re-couple the category to the new type (transfers snap to their root;
+    /// expense/income drop a now-invalid category; back on the parsed type, a
+    /// selection that doesn't fit returns to the rules' pick), then save both in one write.
     private func saveType(_ newType: TransactionType) {
         guard newType != transaction.effectiveType else { return }
-        let coerced = CategoryLookup.coerceCategory(
-            for: newType,
-            category: selectedCategory,
-            subcategory: selectedSubcategory,
+        let coerced = CategoryLookup.categoryForTypeChange(
+            to: newType,
+            selected: (selectedCategory, selectedSubcategory),
+            parsedType: transaction.transactionType,
+            rulesPick: (transaction.category, transaction.subcategory),
             in: viewModel.categories
         )
         selectedCategory = coerced.category

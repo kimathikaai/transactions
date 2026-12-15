@@ -9,7 +9,7 @@ struct RuleOverlapCheckerTests {
         OverlapRule(index: index, side: side, subcategory: subcategory, pattern: pattern)
     }
 
-    private func row(_ id: String, _ details: String, _ side: OverlapSide?) -> OverlapRow {
+    private func row(_ id: String, _ details: String, _ side: OverlapSide) -> OverlapRow {
         OverlapRow(id: id, details: details, side: side)
     }
 
@@ -55,15 +55,6 @@ struct RuleOverlapCheckerTests {
         let result = await report(
             [rule(0, .expense, "coffee", "CAFE"), rule(1, .income, "refunds", "CAFE")],
             [row("r1", "CAFE ROYAL", .expense)]
-        )
-        #expect(result?.groups == [])
-    }
-
-    @Test("Transfer rows skip regex matching, as in the pipeline")
-    func transferRowsAreSkipped() async {
-        let result = await report(
-            [rule(0, .expense, "coffee", "CAFE"), rule(1, .expense, "restaurants", "CAFE")],
-            [row("r1", "CAFE TRANSFER", nil)]
         )
         #expect(result?.groups == [])
     }

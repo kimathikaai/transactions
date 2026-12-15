@@ -45,14 +45,12 @@ struct RuleOverlapsContent: View {
         let snapshots = viewModel.transactionsByDateDesc
         let dataVersion = viewModel.dataVersion
 
-        let overlapRules = rules.enumerated().compactMap { index, rule in
-            side(of: rule.txType).map {
-                OverlapRule(index: index, side: $0, subcategory: rule.subcategory.rawValue, pattern: rule.pattern)
-            }
+        let overlapRules = rules.enumerated().map { index, rule in
+            OverlapRule(index: index, side: side(of: rule.txType), subcategory: rule.subcategory.rawValue, pattern: rule.pattern)
         }
-        // The parsed type, not the edited one: it's what the pipeline matched against.
+        // The parsed amounts, not the edited type: the pipeline picks the side from the debit.
         let overlapRows = snapshots.map {
-            OverlapRow(id: $0.id, details: $0.details, side: side(of: $0.transaction.transactionType))
+            OverlapRow(id: $0.id, details: $0.details, side: $0.transaction.debit > 0 ? .expense : .income)
         }
 
         isChecking = true
@@ -67,12 +65,11 @@ struct RuleOverlapsContent: View {
         }
     }
 
-    /// Transfers never reach the regex rules.
-    private func side(of type: TransactionType) -> OverlapSide? {
+    /// The side whose rows a rule of this type is tried on.
+    private func side(of type: TransactionType) -> OverlapSide {
         switch type {
-        case .expense: .expense
-        case .income: .income
-        case .transfer_in, .transfer_out: nil
+        case .expense, .transfer_out: .expense
+        case .income, .transfer_in: .income
         }
     }
 

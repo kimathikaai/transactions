@@ -81,7 +81,6 @@ private struct CSVUploadFlow: ViewModifier {
                 let incoming = ImportPipeline.makeTransactions(
                     from: parsed.map { $0.row },
                     accountID: target.id,
-                    transferKeywords: GeneratedConfig.transferKeywords,
                     categories: viewModel.categories
                 )
                 let diff = DiffEngine.diff(existing: existingTransactions, incoming: incoming)

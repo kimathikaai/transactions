@@ -148,7 +148,10 @@ struct CategoryEditSheet: View {
             Divider()
 
             Picker("Parent", selection: $parent) {
-                Text("— Root category —").tag(String?.none)
+                // The two transfer roots are fixed: a transfer leaf can't become a third.
+                if !isTransferLeaf {
+                    Text("— Root category —").tag(String?.none)
+                }
                 ForEach(validParents, id: \.id) { p in
                     Text(p.displayName).tag(String?.some(p.id))
                 }
@@ -160,6 +163,10 @@ struct CategoryEditSheet: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(.regularMaterial)
         )
+    }
+
+    private var isTransferLeaf: Bool {
+        category?.parent != nil && (transactionType == .transfer_in || transactionType == .transfer_out)
     }
 
     /// Roots of the same type, excluding self (a category can't parent itself).

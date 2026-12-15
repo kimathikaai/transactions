@@ -15,14 +15,12 @@ enum TransactionLoader {
     static func loadAll(
         accounts: [Account],
         csvDirectory: URL,
-        transferKeywords: [String],
         categories: [Category]
     ) -> [AccountLoadResult] {
         accounts.map { acct in
             loadOne(
                 account: acct,
                 csvDirectory: csvDirectory,
-                transferKeywords: transferKeywords,
                 categories: categories
             )
         }
@@ -31,7 +29,6 @@ enum TransactionLoader {
     static func loadOne(
         account: Account,
         csvDirectory: URL,
-        transferKeywords: [String],
         categories: [Category]
     ) -> AccountLoadResult {
         let url = csvDirectory.appendingPathComponent(account.csvFileName)
@@ -42,7 +39,6 @@ enum TransactionLoader {
             let txs = ImportPipeline.makeTransactions(
                 from: rows,
                 accountID: account.id,
-                transferKeywords: transferKeywords,
                 categories: categories
             )
             return AccountLoadResult(accountID: account.id, transactions: txs, error: nil)

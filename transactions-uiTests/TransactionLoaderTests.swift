@@ -14,7 +14,6 @@ struct TransactionLoaderTests {
         let result = TransactionLoader.loadOne(
             account: acct,
             csvDirectory: FileManager.default.temporaryDirectory,
-            transferKeywords: [],
             categories: []
         )
         #expect(result.transactions.isEmpty)
@@ -35,7 +34,6 @@ struct TransactionLoaderTests {
         let result = TransactionLoader.loadOne(
             account: acct,
             csvDirectory: dir.url,
-            transferKeywords: [],
             categories: []
         )
         #expect(result.error == nil)

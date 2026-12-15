@@ -660,9 +660,87 @@
   },
   {
     "color" : "#aec6cf",
+    "displayName" : "Received between accounts",
+    "id" : "cat_e4b7a62d-1681-49b8-acf0-fba6bbc238b3",
+    "parent" : "cat_5e403cf2-ed60-42f0-96b2-1117deebac84",
+    "patterns" : [
+      "INTERNET TRANSFER",
+      "FULFILL REQUEST",
+      "TFR-TO",
+      "TFR-FR"
+    ],
+    "symbol" : "arrow.down.circle.fill",
+    "transactionType" : "transfer_in"
+  },
+  {
+    "color" : "#aec6cf",
+    "displayName" : "Card payment received",
+    "id" : "cat_e40a3d6f-c4f9-4f3c-af42-4327d7f9d66b",
+    "parent" : "cat_5e403cf2-ed60-42f0-96b2-1117deebac84",
+    "patterns" : [
+      "PAYMENT THANK YOU",
+      "PAYMENT - THANK YOU",
+      "CIBC CARD PRODUCTS DIVISION"
+    ],
+    "symbol" : "arrow.down.circle.fill",
+    "transactionType" : "transfer_in"
+  },
+  {
+    "color" : "#aec6cf",
+    "displayName" : "Investment withdrawal",
+    "id" : "cat_345c0b9f-9d28-4e91-8553-fad07bb83e22",
+    "parent" : "cat_5e403cf2-ed60-42f0-96b2-1117deebac84",
+    "patterns" : [
+      "QUESTRADE",
+      "PREAUTHORIZED DEBIT INVESTMENT"
+    ],
+    "symbol" : "arrow.down.circle.fill",
+    "transactionType" : "transfer_in"
+  },
+  {
+    "color" : "#aec6cf",
     "displayName" : "Transfer Out",
     "id" : "cat_01de5b1a-76dc-414b-9d9f-562f5c47536b",
     "patterns" : [],
+    "symbol" : "arrow.up.circle.fill",
+    "transactionType" : "transfer_out"
+  },
+  {
+    "color" : "#aec6cf",
+    "displayName" : "Sent between accounts",
+    "id" : "cat_e73730db-c207-49b6-9758-d0d1abf5099f",
+    "parent" : "cat_01de5b1a-76dc-414b-9d9f-562f5c47536b",
+    "patterns" : [
+      "INTERNET TRANSFER",
+      "FULFILL REQUEST",
+      "TFR-TO",
+      "TFR-FR"
+    ],
+    "symbol" : "arrow.up.circle.fill",
+    "transactionType" : "transfer_out"
+  },
+  {
+    "color" : "#aec6cf",
+    "displayName" : "Card payment",
+    "id" : "cat_7bfd0743-fe9e-429d-bf95-c3cc9750379b",
+    "parent" : "cat_01de5b1a-76dc-414b-9d9f-562f5c47536b",
+    "patterns" : [
+      "CIBC CARD PRODUCTS DIVISION",
+      "PAYMENT THANK YOU",
+      "PAYMENT - THANK YOU"
+    ],
+    "symbol" : "arrow.up.circle.fill",
+    "transactionType" : "transfer_out"
+  },
+  {
+    "color" : "#aec6cf",
+    "displayName" : "Investment contribution",
+    "id" : "cat_35d93609-c71f-429d-85a6-f64d5ec5f084",
+    "parent" : "cat_01de5b1a-76dc-414b-9d9f-562f5c47536b",
+    "patterns" : [
+      "QUESTRADE",
+      "PREAUTHORIZED DEBIT INVESTMENT"
+    ],
     "symbol" : "arrow.up.circle.fill",
     "transactionType" : "transfer_out"
   },

@@ -15,8 +15,8 @@ struct CategoryPickerMenu: View {
     @Environment(AppViewModel.self) private var viewModel
 
     /// The transaction's (effective) type. The menu only offers roots of this
-    /// type; for a transfer type the row is rendered read-only (locked) on the
-    /// single fixed transfer root, since transfers have exactly one valid category.
+    /// type; for a transfer type that is the single fixed transfer root (its
+    /// subcategories still selectable), with no "None".
     let transactionType: TransactionType
 
     @Binding var selectedCategory: CategoryID?
@@ -31,24 +31,21 @@ struct CategoryPickerMenu: View {
 
     var body: some View {
         LabeledContent("Category") {
-            if isTransfer {
-                // Transfers are locked to their single fixed root — no menu, no "None".
-                Text(categorySelectionLabel)
-                    .foregroundStyle(.secondary)
-            } else {
-                Menu {
+            Menu {
+                // A transfer always sits on its fixed root, so it has no "None".
+                if !isTransfer {
                     categoryButton(title: "None", symbol: nil, choice: .none)
-                    ForEach(sortedRootCategories, id: \.id) { root in
-                        categoryMenuItem(for: root)
-                    }
-                } label: {
-                    Text(categorySelectionLabel)
                 }
-                .fixedSize()
-                // Anchored to the row: a popover can't anchor to a menu item.
-                .popover(isPresented: isNewSubcategoryPresented, arrowEdge: .bottom) {
-                    newSubcategoryPopover
+                ForEach(sortedRootCategories, id: \.id) { root in
+                    categoryMenuItem(for: root)
                 }
+            } label: {
+                Text(categorySelectionLabel)
+            }
+            .fixedSize()
+            // Anchored to the row: a popover can't anchor to a menu item.
+            .popover(isPresented: isNewSubcategoryPresented, arrowEdge: .bottom) {
+                newSubcategoryPopover
             }
         }
         .font(.callout)

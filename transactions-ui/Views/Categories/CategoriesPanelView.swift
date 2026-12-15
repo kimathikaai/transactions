@@ -30,8 +30,9 @@ struct CategoriesPanelView: View {
                         onSelect: { editingCategory = $0 }
                     )
                 }
-                // Transfer categories are fixed — no add row, edit identity only.
-                SectionTab("Transfers", symbol: "arrow.left.arrow.right", help: "Transfer categories (fixed)") {
+                // The two transfer roots are fixed — no add row. Their subcategories
+                // come from a transaction's Category menu ("New Subcategory…").
+                SectionTab("Transfers", symbol: "arrow.left.arrow.right", help: "Transfer categories (roots fixed)") {
                     CategoryColumn(
                         types: [.transfer_in, .transfer_out],
                         showsAddRow: false,

@@ -69,7 +69,8 @@ seen yet).
 
 Categories are editable in the Categories panel. Each one holds a list of case-insensitive regex
 patterns matched against a transaction's `Details`. Transfers between your own accounts are
-detected by keyword (`transactions-ui/Services/GeneratedConfig.swift`).
+detected the same way, by patterns on the subcategories of Transfer In (credits) and Transfer
+Out (debits); they're tried before any expense or income pattern.
 
 ## License
 

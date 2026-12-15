@@ -4,7 +4,9 @@ import Foundation
 // `MainActor`, and the check runs off it. `OverlapSide` stands in for
 // `TransactionType` (main-actor isolated) inside the concurrent code.
 
-/// Which rules a row is tried against: the parsed base type, as in `ImportPipeline`.
+/// Which rules a row is tried against, as in `ImportPipeline`: `.expense` is the
+/// money-out side (debit rows; Transfer Out and Expense rules), `.income` the
+/// money-in side (credit rows; Transfer In and Income rules).
 nonisolated enum OverlapSide: Sendable, Equatable {
     case expense, income
 }
@@ -18,12 +20,11 @@ nonisolated struct OverlapRule: Sendable, Equatable {
     let pattern: String
 }
 
-/// One transaction. `side` is nil for transfer-keyword rows, which the pipeline
-/// never runs regex rules on.
+/// One transaction.
 nonisolated struct OverlapRow: Sendable, Equatable {
     let id: String
     let details: String
-    let side: OverlapSide?
+    let side: OverlapSide
 }
 
 nonisolated struct InvalidRule: Sendable, Equatable {
@@ -74,9 +75,8 @@ nonisolated enum RuleOverlapChecker {
         var rowsByRules: [[Int]: [String]] = [:]
 
         for row in rows {
-            guard let side = row.side else { continue }
             var matched: [OverlapRule] = []
-            for (rule, regex) in compiled where rule.side == side {
+            for (rule, regex) in compiled where rule.side == row.side {
                 switch firstMatch(of: regex, in: row.details, shouldStop: shouldStop) {
                 case .matched: matched.append(rule)
                 case .noMatch: break

@@ -23,7 +23,8 @@ enum CategoryLookup {
     }
 
     /// Enforce the type↔category coupling. A transfer type snaps to its matching
-    /// transfer root (subcategory cleared); an expense/income type drops any
+    /// transfer root, keeping the subcategory only if it is a leaf of that root;
+    /// an expense/income type drops any
     /// category of a different type (transfer, or expense-on-income and vice versa)
     /// to None. Matching categories pass through unchanged. Single source of truth
     /// reused by the transaction modal's Type picker and `AppViewModel.saveEdit`.
@@ -35,8 +36,9 @@ enum CategoryLookup {
     ) -> (category: CategoryID?, subcategory: SubcategoryID?) {
         switch type {
         case .transfer_in, .transfer_out:
-            let root = firstRoot(ofType: type, in: categories).map { CategoryID(rawValue: $0.id) }
-            return (root, nil)
+            guard let root = firstRoot(ofType: type, in: categories) else { return (nil, nil) }
+            let keptLeaf = subcategory.flatMap { byID(categories)[$0.rawValue] }?.parent == root.id
+            return (CategoryID(rawValue: root.id), keptLeaf ? subcategory : nil)
         case .expense, .income:
             if let category,
                let resolved = byID(categories)[category.rawValue],
@@ -47,10 +49,28 @@ enum CategoryLookup {
         }
     }
 
-    /// Flattens every leaf's `patterns` into the shape ImportPipeline consumes.
-    /// Roots contribute nothing. Orphan leaves (parent missing from the
-    /// catalog) are silently skipped — they surface in the debug panel as a
-    /// structural violation.
+    /// The category to carry into a Type change: the selection coerced to the new
+    /// type, except that returning to the parsed type with a selection that doesn't
+    /// fit it restores the rules' pick. Without that, Transfer Out → Expense →
+    /// Transfer Out would pin the bare transfer root over the rules' subcategory.
+    static func categoryForTypeChange(
+        to type: TransactionType,
+        selected: (category: CategoryID?, subcategory: SubcategoryID?),
+        parsedType: TransactionType,
+        rulesPick: (category: CategoryID?, subcategory: SubcategoryID?),
+        in categories: [Category]
+    ) -> (category: CategoryID?, subcategory: SubcategoryID?) {
+        let coerced = coerceCategory(for: type, category: selected.category,
+                                     subcategory: selected.subcategory, in: categories)
+        let fits = coerced.category == selected.category && coerced.subcategory == selected.subcategory
+        return type == parsedType && !fits ? rulesPick : coerced
+    }
+
+    /// Flattens every leaf's `patterns` into the shape ImportPipeline consumes,
+    /// in the order it tries them: transfer patterns first, then the rest, each
+    /// group in catalog order. Roots contribute nothing. Orphan leaves (parent
+    /// missing from the catalog) are silently skipped — they surface in the
+    /// debug panel as a structural violation.
     static func rules(from categories: [Category])
     -> [(txType: TransactionType, category: CategoryID, subcategory: SubcategoryID, pattern: String)] {
         let byIDMap = byID(categories)
@@ -64,6 +84,8 @@ enum CategoryLookup {
                 out.append((parent.transactionType, catID, subID, pattern))
             }
         }
-        return out.map { (txType: $0.0, category: $0.1, subcategory: $0.2, pattern: $0.3) }
+        let isTransfer = { (type: TransactionType) in type == .transfer_in || type == .transfer_out }
+        let ordered = out.filter { isTransfer($0.0) } + out.filter { !isTransfer($0.0) }
+        return ordered.map { (txType: $0.0, category: $0.1, subcategory: $0.2, pattern: $0.3) }
     }
 }

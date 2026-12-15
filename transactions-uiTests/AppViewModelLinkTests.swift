@@ -32,6 +32,17 @@ struct AppViewModelLinkTests {
     /// Savings: the matching $500 transfer in (Mar 2). RRSP: no CSV.
     private func seed(_ dir: TempDataDirectory) throws {
         try AtomicJSONFile.save([chequing, savings, investment], to: dir.file("accounts.json"))
+        // Transfers are detected by patterns on the transfer roots' leaves.
+        try AtomicJSONFile.save([
+            Category(id: "cat_tin", displayName: "Transfer In", parent: nil, color: "#aec6cf",
+                     symbol: "arrow.down.circle.fill", transactionType: .transfer_in, patterns: []),
+            Category(id: "cat_tin_acct", displayName: "Received", parent: "cat_tin", color: "#aec6cf",
+                     symbol: "arrow.down.circle.fill", transactionType: .transfer_in, patterns: ["INTERNET TRANSFER"]),
+            Category(id: "cat_tout", displayName: "Transfer Out", parent: nil, color: "#aec6cf",
+                     symbol: "arrow.up.circle.fill", transactionType: .transfer_out, patterns: []),
+            Category(id: "cat_tout_acct", displayName: "Sent", parent: "cat_tout", color: "#aec6cf",
+                     symbol: "arrow.up.circle.fill", transactionType: .transfer_out, patterns: ["INTERNET TRANSFER"]),
+        ], to: dir.file("categories.json"))
         let csv = dir.file("csv")
         try FileManager.default.createDirectory(at: csv, withIntermediateDirectories: true)
         try Data("""
@@ -297,7 +308,7 @@ struct AppViewModelLinkTests {
             details: "Transfer from Chequing", type: .transfer_in, note: nil))
 
         let created = try #require(f.vm.allTransactions.first { $0.accountID == investment.id })
-        #expect(created.transactionType == .income)          // no transfer keyword in the details
+        #expect(created.transactionType == .income)          // no transfer pattern matches the details
         #expect(created.effectiveType == .transfer_in)
         #expect(created.edit?.transactionType == .transfer_in)
         let link = try #require(f.vm.links(for: f.out.contentHash).first)

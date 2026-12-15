@@ -282,7 +282,6 @@ final class AppViewModel {
         let results = TransactionLoader.loadAll(
             accounts: accounts,
             csvDirectory: csvDirectory,
-            transferKeywords: GeneratedConfig.transferKeywords,
             categories: categories
         )
         var merged: [Transaction] = []
@@ -310,7 +309,6 @@ final class AppViewModel {
         let result = TransactionLoader.loadOne(
             account: account,
             csvDirectory: csvDirectory,
-            transferKeywords: GeneratedConfig.transferKeywords,
             categories: categories
         )
         if let err = result.error {
@@ -985,7 +983,6 @@ final class AppViewModel {
             let rebuilt = ImportPipeline.makeTransactions(
                 from: parsed.map(\.row),
                 accountID: account.id,
-                transferKeywords: GeneratedConfig.transferKeywords,
                 categories: categories
             )
             return rebuilt.last?.contentHash
@@ -997,7 +994,7 @@ final class AppViewModel {
 
     /// Create & link: append the counterpart row to `account`, give it `type`
     /// (a minimal type edit when the parsed type differs, e.g. a transfer whose
-    /// details carry no transfer keyword), then link it to `source` with the
+    /// details match no transfer pattern), then link it to `source` with the
     /// kind inferred. `magnitude` is positive; the type sets the sign. A failed
     /// step returns false with `lastSaveError` set; the CSV row isn't rolled back.
     @discardableResult
@@ -1038,7 +1035,6 @@ final class AppViewModel {
             let rebuilt = ImportPipeline.makeTransactions(
                 from: parsed.map(\.row),
                 accountID: account.id,
-                transferKeywords: GeneratedConfig.transferKeywords,
                 categories: categories
             )
             guard let idx = rebuilt.firstIndex(where: { $0.contentHash == transaction.contentHash }) else {
