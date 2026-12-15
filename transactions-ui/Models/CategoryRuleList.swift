@@ -37,13 +37,14 @@ enum CategoryRuleList {
     }
 
     /// Plain-text search (never regex): whitespace-split terms, each of which must
-    /// appear, ignoring case, in the category name, subcategory name or pattern.
+    /// appear, ignoring case, in the category name, subcategory name, pattern, or
+    /// transaction type ("Expense", "Income", "Transfer In", "Transfer Out").
     /// Same rule as the Transactions search. An empty search keeps every row.
     static func filter(_ rows: [CategoryRuleRow], searchText: String) -> [CategoryRuleRow] {
         let terms = searchText.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return rows }
         return rows.filter { row in
-            let fields = [row.categoryName, row.subcategoryName, row.pattern]
+            let fields = [row.categoryName, row.subcategoryName, row.pattern, row.transactionType.displayName]
             return terms.allSatisfy { term in fields.contains { $0.localizedCaseInsensitiveContains(term) } }
         }
     }

@@ -20,7 +20,7 @@ struct CategoryRulesCard: View {
                 HStack(spacing: 8) {
                     // Short enough for the ~170pt field; the tooltip carries what it searches.
                     PatternsSearchPill(placeholder: "Plain text search", text: $searchText)
-                        .help("Plain text (not regex): matches category, subcategory or pattern")
+                        .help("Plain text (not regex): matches category, subcategory, pattern or type")
                     PatternsCountLabel(count: rows.count, total: all.count, noun: "rules")
                 }
                 Divider()

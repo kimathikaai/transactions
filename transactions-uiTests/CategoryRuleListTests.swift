@@ -68,6 +68,12 @@ struct CategoryRuleListTests {
         #expect(patterns(matching: "globex") == ["GLOBEX MART"])
     }
 
+    @Test("Search also hits the rule's transaction type")
+    func filterMatchesTransactionType() {
+        #expect(patterns(matching: "income") == ["MAPLE UNIVERSITY"])
+        #expect(patterns(matching: "expense globex") == ["GLOBEX MART"])
+    }
+
     @Test("Every search term must match")
     func filterRequiresEveryTerm() {
         #expect(patterns(matching: "food cafe") == ["CAFE\\b"])
