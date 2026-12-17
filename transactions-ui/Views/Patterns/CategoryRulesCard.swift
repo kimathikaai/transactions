@@ -17,6 +17,9 @@ struct CategoryRulesCard: View {
     /// finished check: kept while the next one runs, so a save doesn't blank the
     /// red borders or reset the ⚠ filter.
     let flags: [PatternRuleID: String]
+    /// Each rule's match count from the last finished check; a rule without an
+    /// entry shows no count.
+    let matchCounts: [PatternRuleID: Int]
     let conflictCheckTimedOut: Bool
     let onSelect: (CategoryRuleRow) -> Void
     let onEdit: (CategoryRuleRow) -> Void
@@ -40,7 +43,6 @@ struct CategoryRulesCard: View {
                     if !flagged.isEmpty {
                         conflictFilterButton(count: flagged.count)
                     }
-                    PatternsCountLabel(count: rows.count, total: all.count, noun: "rules")
                 }
                 if conflictCheckTimedOut {
                     Text("Conflict check timed out")
@@ -123,11 +125,12 @@ struct CategoryRulesCard: View {
             }
             .buttonStyle(.plain)
 
-            if isFlagged {
-                Image(systemName: "exclamationmark.triangle.fill")
+            if let count = matchCounts[row.ruleID] {
+                Text("\(count)")
                     .font(.caption)
-                    .foregroundStyle(.red)
-                    .help(flag ?? "")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .help("Matches \(count) transaction\(count == 1 ? "" : "s")")
             }
             if isSelected {
                 Button { onEdit(row) } label: {
@@ -146,6 +149,8 @@ struct CategoryRulesCard: View {
                 RoundedRectangle(cornerRadius: 6).strokeBorder(.red, lineWidth: 1)
             }
         }
+        // The red border is the only marker; the row's tooltip says why.
+        .help(flag ?? "")
         .contentShape(.rect(cornerRadius: 6))
         .hoverHighlight(in: .rect(cornerRadius: 6))
         .contextMenu {

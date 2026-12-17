@@ -83,6 +83,7 @@ struct PatternExplorerPage: View {
                 selectedRule: selectedRule,
                 conflictState: currentConflictState,
                 flags: conflictState.map(PatternRules.flags) ?? [:],
+                matchCounts: conflictState.map(PatternRules.matchCounts) ?? [:],
                 conflictCheckTimedOut: conflictCheckTimedOut,
                 onSelect: { row in
                     selectedRule = row.ruleID

@@ -70,6 +70,15 @@ struct CategoryRuleListTests {
         #expect(CategoryRuleList.filter(rows, searchText: "", onlyRuleIDs: nil).count == 4)
     }
 
+    @Test("A pinned row survives the search and the conflicts filter, in catalog order")
+    func pinnedRowSurvivesFilters() {
+        let rows = CategoryRuleList.rows(from: catalog)   // COFFEE, CAFE\b, GLOBEX MART, MAPLE UNIVERSITY
+        let kept = CategoryRuleList.filter(rows, searchText: "zzz-no-match", onlyRuleIDs: [], pinned: rows[1].id)
+        #expect(kept.map(\.id) == [rows[1].id])
+        let mixed = CategoryRuleList.filter(rows, searchText: rows[2].pattern, pinned: rows[0].id)
+        #expect(mixed.map(\.id) == [rows[0].id, rows[2].id])
+    }
+
     @Test("An empty search keeps every row")
     func emptySearchKeepsEveryRow() {
         #expect(patterns(matching: "  ").count == 4)

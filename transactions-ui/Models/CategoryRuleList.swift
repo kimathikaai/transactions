@@ -44,11 +44,14 @@ enum CategoryRuleList {
     /// transaction type ("Expense", "Income", "Transfer In", "Transfer Out").
     /// Same rule as the Transactions search. An empty search keeps every row.
     /// `onlyRuleIDs` (the conflicts-only filter) first narrows to those rule ids.
-    static func filter(_ rows: [CategoryRuleRow], searchText: String, onlyRuleIDs: Set<Int>? = nil) -> [CategoryRuleRow] {
-        let rows = onlyRuleIDs.map { ids in rows.filter { ids.contains($0.id) } } ?? rows
+    /// The `pinned` row (the rule open in the inline editor) is always kept, in
+    /// its catalog position.
+    static func filter(_ rows: [CategoryRuleRow], searchText: String, onlyRuleIDs: Set<Int>? = nil,
+                       pinned: Int? = nil) -> [CategoryRuleRow] {
         let terms = searchText.split(whereSeparator: \.isWhitespace)
-        guard !terms.isEmpty else { return rows }
         return rows.filter { row in
+            if row.id == pinned { return true }
+            if let onlyRuleIDs, !onlyRuleIDs.contains(row.id) { return false }
             let fields = [row.categoryName, row.subcategoryName, row.pattern, row.transactionType.displayName]
             return terms.allSatisfy { term in fields.contains { $0.localizedCaseInsensitiveContains(term) } }
         }
