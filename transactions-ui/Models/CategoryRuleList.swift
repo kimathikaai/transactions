@@ -39,6 +39,12 @@ enum CategoryRuleList {
         }
     }
 
+    /// A row part's tooltip: a flagged rule's flag (why it has a red border)
+    /// replaces every inner tooltip, since on macOS the innermost one wins.
+    static func tooltip(_ text: String, flag: String?) -> String {
+        flag ?? text
+    }
+
     /// Plain-text search (never regex): whitespace-split terms, each of which must
     /// appear, ignoring case, in the category name, subcategory name, pattern, or
     /// transaction type ("Expense", "Income", "Transfer In", "Transfer Out").

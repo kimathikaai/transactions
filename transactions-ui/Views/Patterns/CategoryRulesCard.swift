@@ -108,14 +108,15 @@ struct CategoryRulesCard<Editor: View>: View {
                         Text(row.pattern)
                             .font(.caption.monospaced())
                             .lineLimit(1)
-                            .help(row.pattern)
+                            .help(CategoryRuleList.tooltip(row.pattern, flag: flag))
                         HStack(spacing: 4) {
                             typeGlyph(row.transactionType)
+                                .help(CategoryRuleList.tooltip(row.transactionType.displayName, flag: flag))
                             Text("· \(name)")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
-                                .help(name)
+                                .help(CategoryRuleList.tooltip(name, flag: flag))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,6 +159,5 @@ struct CategoryRulesCard<Editor: View>: View {
         return Image(systemName: symbol)
             .font(.caption2.weight(.semibold))
             .foregroundStyle(tint)
-            .help(type.displayName)
     }
 }

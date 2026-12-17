@@ -79,6 +79,12 @@ struct CategoryRuleListTests {
         #expect(mixed.map(\.id) == [rows[0].id, rows[2].id])
     }
 
+    @Test("A flagged rule's flag replaces every tooltip on its row")
+    func flaggedTooltipWins() {
+        #expect(CategoryRuleList.tooltip("COFFEE", flag: "Conflicts with: X") == "Conflicts with: X")
+        #expect(CategoryRuleList.tooltip("COFFEE", flag: nil) == "COFFEE")
+    }
+
     @Test("An empty search keeps every row")
     func emptySearchKeepsEveryRow() {
         #expect(patterns(matching: "  ").count == 4)
