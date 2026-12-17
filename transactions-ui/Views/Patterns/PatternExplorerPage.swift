@@ -78,15 +78,21 @@ struct PatternExplorerPage: View {
         HStack(alignment: .top, spacing: 12) {
             SectionContainer(title: "Matches") {
                 VStack(spacing: 8) {
-                    header
-                    if let message = errorMessage ?? (searchTooSlow ? Self.tooSlowMessage : nil) {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    if let draft {
+                        // The open rule's field drives this list, so the search,
+                        // count, Add as Rule… and divider are hidden.
+                        impactPreview(for: draft)
+                    } else {
+                        header
+                        if let message = errorMessage ?? (searchTooSlow ? Self.tooSlowMessage : nil) {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Divider()
+                        resultsList
                     }
-                    Divider()
-                    resultsList
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -178,6 +184,30 @@ struct PatternExplorerPage: View {
                 onRemove: removeOpenRule
             )
         }
+    }
+
+    /// The draft's effect, from its last finished search (empty until one lands).
+    private func impactPreview(for draft: RuleEditorDraft) -> some View {
+        let snapshots = viewModel.transactionsByDateDesc
+        let groups: [PatternImpactGroup] = finishedSearch.map { search in
+            PatternRules.impact(
+                of: PatternDraft(pattern: draft.pattern, side: draft.side, leafID: draft.leafID),
+                draftMatches: search.matchedIDs,
+                editing: draft.editingID,
+                rows: snapshots.map {
+                    PatternImpactRow(id: $0.id, side: OverlapSide(debit: $0.transaction.debit),
+                                     currentLeafID: $0.transaction.subcategory?.rawValue,
+                                     hasManualClassification: $0.transaction.edit?.overridesClassification == true)
+                },
+                state: currentConflictState
+            )
+        } ?? []
+        return PatternImpactList(
+            groups: groups,
+            snapshotsByID: Dictionary(snapshots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+            rangesByID: finishedSearch?.rangesByID ?? [:],
+            emptyMessage: finishedSearch == nil ? nil : (draft.side == .expense ? "Matches no debits" : "Matches no credits")
+        )
     }
 
     /// Writes go only to the draft they came from: a late write from a collapsed
@@ -355,11 +385,13 @@ struct PatternExplorerPage: View {
 /// A read-only row: date → rules' category → details (matches highlighted) →
 /// amount, in `TransactionCard`'s column order minus the account (dropped so
 /// details stay readable beside the Rules card). No click, hover or context menu.
-private struct PatternMatchRow: View {
+/// Also the impact preview's row, where `tint` marks its group.
+struct PatternMatchRow: View {
     @Environment(AppViewModel.self) private var viewModel
     let snapshot: TransactionSnapshot
     /// Where the pattern matched, computed by the background search.
     let ranges: [Range<String.Index>]
+    var tint: Color? = nil
 
     var body: some View {
         HStack(spacing: 8) {
@@ -385,6 +417,7 @@ private struct PatternMatchRow: View {
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 4)
+        .background(tint ?? .clear, in: .rect(cornerRadius: 6))
     }
 
     /// The import-time (rules') pick, not the effective category: this page is about
