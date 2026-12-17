@@ -69,6 +69,7 @@ struct PatternRuleEditor: View {
             TextField("Regex", text: $draft.pattern)
                 .textFieldStyle(.roundedBorder)
                 .font(.caption.monospaced())
+                .controlSize(.small)
                 .focused($focus, equals: .regex)
                 .onSubmit { if canSave { onSave() } }
             if case .failure(let error) = PatternRules.compileForPipeline(draft.pattern) {
@@ -91,13 +92,16 @@ struct PatternRuleEditor: View {
             CategoryPickerMenu(
                 allowedTypes: draft.side == .expense ? [.expense, .transfer_out] : [.income, .transfer_in],
                 leavesOnly: true,
+                inline: true,   // fills the rest of the row
                 selectedCategory: .constant(nil),   // derived from the leaf by the menu
                 selectedSubcategory: leafBinding
             )
             .labelsHidden()
             .focused($focus, equals: .category)
-            Spacer(minLength: 0)
         }
+        // Same font and control size as the regex field above, so all three line up.
+        .font(.caption)
+        .controlSize(.small)
     }
 
     /// Blockers the Matches preview can't show (conflicts and regex errors are

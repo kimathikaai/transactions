@@ -22,6 +22,9 @@ struct CategoryPickerMenu: View {
     let allowedTypes: Set<TransactionType>
     /// Only leaves are selectable: no "None" and no bare-root entries.
     let leavesOnly: Bool
+    /// Sits in a compact row (the Patterns rule editor): the menu fills the
+    /// remaining width and takes the surrounding font and control size.
+    let inline: Bool
 
     @Binding var selectedCategory: CategoryID?
     @Binding var selectedSubcategory: SubcategoryID?
@@ -36,10 +39,12 @@ struct CategoryPickerMenu: View {
 
     init(allowedTypes: Set<TransactionType>,
          leavesOnly: Bool,
+         inline: Bool = false,
          selectedCategory: Binding<CategoryID?>,
          selectedSubcategory: Binding<SubcategoryID?>) {
         self.allowedTypes = allowedTypes
         self.leavesOnly = leavesOnly
+        self.inline = inline
         self._selectedCategory = selectedCategory
         self._selectedSubcategory = selectedSubcategory
     }
@@ -52,25 +57,44 @@ struct CategoryPickerMenu: View {
     @FocusState private var isNameFieldFocused: Bool
 
     var body: some View {
-        LabeledContent("Category") {
-            Menu {
-                // A transfer always sits on its fixed root, so it has no "None".
-                if !leavesOnly && !isTransfer {
-                    categoryButton(title: "None", symbol: nil, choice: .none)
-                }
-                ForEach(sortedRootCategories, id: \.id) { root in
-                    categoryMenuItem(for: root)
-                }
-            } label: {
-                Text(categorySelectionLabel)
-            }
-            .fixedSize()
-            // Anchored to the row: a popover can't anchor to a menu item.
-            .popover(isPresented: isNewSubcategoryPresented, arrowEdge: .bottom) {
-                newSubcategoryPopover
-            }
+        if inline {
+            picker
+        } else {
+            picker.font(.callout)
         }
-        .font(.callout)
+    }
+
+    private var picker: some View {
+        LabeledContent("Category") {
+            sizedMenu
+                // Anchored to the row: a popover can't anchor to a menu item.
+                .popover(isPresented: isNewSubcategoryPresented, arrowEdge: .bottom) {
+                    newSubcategoryPopover
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var sizedMenu: some View {
+        if inline {
+            menu.frame(maxWidth: .infinity)
+        } else {
+            menu.fixedSize()
+        }
+    }
+
+    private var menu: some View {
+        Menu {
+            // A transfer always sits on its fixed root, so it has no "None".
+            if !leavesOnly && !isTransfer {
+                categoryButton(title: "None", symbol: nil, choice: .none)
+            }
+            ForEach(sortedRootCategories, id: \.id) { root in
+                categoryMenuItem(for: root)
+            }
+        } label: {
+            Text(categorySelectionLabel)
+        }
     }
 
     private var isTransfer: Bool {
