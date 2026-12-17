@@ -1,18 +1,14 @@
 import SwiftUI
 
 /// The Patterns tab's Rules card: every category regex pattern in catalog
-/// order, with a plain-text search. Clicking a row selects it and hands its
-/// pattern to the Matches card; the selected row's pencil and every row's
-/// context menu edit or remove it. Same-side patterns must be mutually
-/// exclusive, so rules in a conflict (or that don't compile) are outlined in
-/// red, and a ⚠ button narrows the list to them.
-struct CategoryRulesCard: View {
+/// order, with a plain-text search and each rule's match count. Clicking a row
+/// opens the inline editor in its place (the page supplies it via `editor`).
+/// Same-side patterns must be mutually exclusive, so rules in a conflict (or
+/// that don't compile) are outlined in red, and a ⚠ button narrows the list to them.
+struct CategoryRulesCard<Editor: View>: View {
     @Environment(AppViewModel.self) private var viewModel
     /// The rule last clicked (or saved), tinted as selected.
     let selectedRule: PatternRuleID?
-    /// The background conflict check for the current catalog; nil while it runs,
-    /// after a timeout, or when the catalog changed since. Used for remove counts.
-    let conflictState: PatternConflictState?
     /// Flagged rules (conflicting or invalid) with their tooltips, from the last
     /// finished check: kept while the next one runs, so a save doesn't blank the
     /// red borders or reset the ⚠ filter.
@@ -21,18 +17,22 @@ struct CategoryRulesCard: View {
     /// entry shows no count.
     let matchCounts: [PatternRuleID: Int]
     let conflictCheckTimedOut: Bool
-    let onSelect: (CategoryRuleRow) -> Void
-    let onEdit: (CategoryRuleRow) -> Void
+    /// Where the open editor sits; nil when no rule is open.
+    let editorPlacement: RuleEditorPlacement?
+    let onOpen: (CategoryRuleRow) -> Void
+    @ViewBuilder let editor: () -> Editor
 
     @State private var searchText = ""
     @State private var showConflictsOnly = false
-    @State private var pendingRemoval: CategoryRuleRow?
 
     var body: some View {
         let all = CategoryRuleList.rows(from: viewModel.categories)
         let flagged = Set(all.filter { flags[$0.ruleID] != nil }.map(\.id))
+        let openRuleID: PatternRuleID? = if case .replacing(let id) = editorPlacement { id } else { nil }
+        // The open rule stays visible whatever the search or filter says.
         let rows = CategoryRuleList.filter(all, searchText: searchText,
-                                           onlyRuleIDs: showConflictsOnly ? flagged : nil)
+                                           onlyRuleIDs: showConflictsOnly ? flagged : nil,
+                                           pinned: all.first { $0.ruleID == openRuleID }?.id)
 
         SectionContainer(title: "Rules") {
             VStack(spacing: 8) {
@@ -53,8 +53,13 @@ struct CategoryRulesCard: View {
                 Divider()
                 ScrollView {
                     LazyVStack(spacing: 4) {
+                        if editorPlacement == .atTop { editor() }
                         ForEach(rows) { row in
-                            ruleRow(row, flag: flags[row.ruleID])
+                            if row.ruleID == openRuleID {
+                                editor()
+                            } else {
+                                ruleRow(row, flag: flags[row.ruleID])
+                            }
                         }
                     }
                 }
@@ -62,12 +67,6 @@ struct CategoryRulesCard: View {
         }
         .onChange(of: flags.isEmpty) { _, isEmpty in
             if isEmpty { showConflictsOnly = false }
-        }
-        .confirmationDialog(removalTitle, isPresented: isRemovalPresented, titleVisibility: .visible,
-                            presenting: pendingRemoval) { row in
-            Button("Remove Rule", role: .destructive) { viewModel.removePattern(row.ruleID) }
-        } message: { row in
-            Text(removalMessage(for: row))
         }
     }
 
@@ -98,7 +97,7 @@ struct CategoryRulesCard: View {
         let name = "\(row.categoryName) · \(row.subcategoryName)"
         let isSelected = row.ruleID == selectedRule
         return HStack(spacing: 4) {
-            Button { onSelect(row) } label: {
+            Button { onOpen(row) } label: {
                 // Two lines so both get the full row width: the pattern (the point of
                 // this table) on top, its category in a smaller font underneath.
                 HStack(spacing: 8) {
@@ -132,14 +131,6 @@ struct CategoryRulesCard: View {
                     .foregroundStyle(.secondary)
                     .help("Matches \(count) transaction\(count == 1 ? "" : "s")")
             }
-            if isSelected {
-                Button { onEdit(row) } label: {
-                    Image(systemName: "pencil")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .help("Edit Rule…")
-            }
         }
         .padding(.horizontal, 4)
         .padding(.vertical, 6)
@@ -153,10 +144,6 @@ struct CategoryRulesCard: View {
         .help(flag ?? "")
         .contentShape(.rect(cornerRadius: 6))
         .hoverHighlight(in: .rect(cornerRadius: 6))
-        .contextMenu {
-            Button("Edit Rule…") { onEdit(row) }
-            Button("Remove Rule", role: .destructive) { requestRemoval(row) }
-        }
     }
 
     /// The rule's transaction type as a tinted arrow: money out (expense, red),
@@ -172,32 +159,5 @@ struct CategoryRulesCard: View {
             .font(.caption2.weight(.semibold))
             .foregroundStyle(tint)
             .help(type.displayName)
-    }
-
-    // MARK: - Remove
-
-    /// Asks first unless nothing would change: a rule whose matches stay
-    /// categorized (or that matches nothing) is removed straight away.
-    private func requestRemoval(_ row: CategoryRuleRow) {
-        if let conflictState, PatternRules.removalImpact(of: row.ruleID, in: conflictState) == 0 {
-            viewModel.removePattern(row.ruleID)
-        } else {
-            pendingRemoval = row
-        }
-    }
-
-    private var isRemovalPresented: Binding<Bool> {
-        Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } })
-    }
-
-    private var removalTitle: String {
-        guard let row = pendingRemoval else { return "" }
-        return "Remove \(row.pattern) from \(row.categoryName) · \(row.subcategoryName)?"
-    }
-
-    private func removalMessage(for row: CategoryRuleRow) -> String {
-        guard let conflictState else { return "Transactions it matches will become Uncategorized." }
-        let count = PatternRules.removalImpact(of: row.ruleID, in: conflictState)
-        return "\(count) transaction\(count == 1 ? "" : "s") will become Uncategorized."
     }
 }

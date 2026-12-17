@@ -35,6 +35,13 @@ private struct SearchKey: Equatable {
     let dataVersion: Int
 }
 
+/// What the open rule's search depends on: which rule is open, its regex, the data.
+private struct DraftSearchKey: Equatable {
+    let placement: RuleEditorPlacement?
+    let pattern: String?
+    let dataVersion: Int
+}
+
 /// Read-only scratchpad for trying regex patterns against every transaction's raw
 /// details, matched the way `ImportPipeline` matches category patterns. Matching
 /// runs off the main thread with a time budget, so a runaway pattern can't freeze
@@ -57,8 +64,15 @@ struct PatternExplorerPage: View {
     /// The last finished background conflict check (see `runConflictCheck`).
     @State private var conflictState: PatternConflictState?
     @State private var conflictCheckTimedOut = false
-    /// The rule modal, when open.
+    /// The rule modal, when open (Add as Rule… only).
     @State private var ruleSheet: PatternRuleSheet.Mode?
+    /// The rule open in the Rules card's inline editor.
+    @State private var draft: RuleEditorDraft?
+    /// The open rule's last finished search. Kept while a newer one is pending,
+    /// so the preview and check don't flash empty between keystrokes.
+    @State private var finishedSearch: PatternCandidateSearch?
+    /// The regex whose search ran out of budget, if it's still on screen.
+    @State private var tooSlowPattern: String?
 
     private static let tooSlowMessage = "Pattern too slow — stopped after 2 seconds"
 
@@ -81,15 +95,12 @@ struct PatternExplorerPage: View {
 
             CategoryRulesCard(
                 selectedRule: selectedRule,
-                conflictState: currentConflictState,
                 flags: conflictState.map(PatternRules.flags) ?? [:],
-                matchCounts: conflictState.map(PatternRules.matchCounts) ?? [:],
+                matchCounts: conflictState.map { PatternRules.matchCounts($0) } ?? [:],
                 conflictCheckTimedOut: conflictCheckTimedOut,
-                onSelect: { row in
-                    selectedRule = row.ruleID
-                    query = row.pattern
-                },
-                onEdit: { row in ruleSheet = .edit(row) }
+                editorPlacement: draft?.placement,
+                onOpen: openRule,
+                editor: { ruleEditor }
             )
             .frame(width: 340)
             .frame(maxHeight: .infinity, alignment: .top)
@@ -106,6 +117,9 @@ struct PatternExplorerPage: View {
         }
         .task(id: viewModel.dataVersion) {
             await runConflictCheck()
+        }
+        .task(id: DraftSearchKey(placement: draft?.placement, pattern: draft?.pattern, dataVersion: viewModel.dataVersion)) {
+            await runDraftSearch()
         }
         .sheet(item: $ruleSheet) { mode in
             PatternRuleSheet(mode: mode, conflictState: currentConflictState,
@@ -147,9 +161,125 @@ struct PatternExplorerPage: View {
     }
 
     private func dropMissingSelection() {
+        // A catalog change made elsewhere can take the open rule away.
+        if let draft, !draft.ruleStillExists(in: viewModel.categories) { self.draft = nil }
         guard let selectedRule else { return }
         let exists = viewModel.categories.contains { $0.id == selectedRule.leafID && $0.patterns.contains(selectedRule.pattern) }
         if !exists { self.selectedRule = nil }
+    }
+
+    // MARK: - Rule editor
+
+    @ViewBuilder
+    private var ruleEditor: some View {
+        if let draft {
+            let check = editorCheck(draft)
+            PatternRuleEditor(
+                draft: editorBinding(draft),
+                check: check,
+                canSave: draft.canSave(check: check, finishedSearchPattern: finishedSearch?.pattern),
+                searchTooSlow: tooSlowPattern == draft.pattern,
+                conflictCheckTimedOut: conflictCheckTimedOut,
+                removalImpact: draft.editingID.flatMap { id in
+                    currentConflictState.map { PatternRules.removalImpact(of: id, in: $0) }
+                },
+                onSave: saveEditor,
+                onCancel: cancelEditor,
+                onRemove: removeOpenRule
+            )
+        }
+    }
+
+    /// Writes go only to the draft they came from: a late write from a collapsed
+    /// or replaced editor (e.g. a text field committing on focus loss) is dropped.
+    private func editorBinding(_ current: RuleEditorDraft) -> Binding<RuleEditorDraft> {
+        Binding(get: { draft ?? current },
+                set: { if draft?.mode == $0.mode { draft = $0 } })
+    }
+
+    /// Conflicts are checked against the search for the regex on screen only;
+    /// an older search's matches would vouch for text that's no longer there.
+    private func editorCheck(_ draft: RuleEditorDraft) -> PatternCheck {
+        let current = finishedSearch?.pattern == draft.pattern ? finishedSearch : nil
+        return PatternRules.check(
+            PatternDraft(pattern: draft.pattern, side: draft.side, leafID: draft.leafID),
+            candidateMatches: current?.matchedIDs ?? [],
+            rowSides: finishedSearch?.rowSides ?? [:],
+            state: currentConflictState,
+            editing: draft.editingID
+        )
+    }
+
+    /// Opening another rule silently replaces any unsaved draft.
+    private func openRule(_ row: CategoryRuleRow) {
+        guard draft?.editingID != row.ruleID else { return }
+        draft = RuleEditorDraft(editing: row)
+        finishedSearch = nil
+        tooSlowPattern = nil
+        selectedRule = row.ruleID
+        query = row.pattern
+    }
+
+    private func saveEditor() {
+        guard let draft, let leafID = draft.leafID else { return }
+        let saved: Bool = switch draft.mode {
+        case .edit(let row): viewModel.updatePattern(row.ruleID, to: draft.pattern, leafID: leafID)
+        case .add: viewModel.addPattern(draft.pattern, toLeaf: leafID)
+        }
+        guard saved else {
+            self.draft?.saveError = viewModel.lastSaveError?.localizedDescription ?? "Couldn't save the rule"
+            return
+        }
+        query = draft.pattern
+        selectedRule = PatternRuleID(leafID: leafID, pattern: draft.pattern)
+        self.draft = nil
+    }
+
+    private func cancelEditor() {
+        if case .edit(let row) = draft?.mode { query = row.pattern }
+        draft = nil
+    }
+
+    private func removeOpenRule() {
+        guard case .edit(let row) = draft?.mode else { return }
+        guard viewModel.removePattern(row.ruleID) else {
+            draft?.saveError = viewModel.lastSaveError?.localizedDescription ?? "Couldn't remove the rule"
+            draft?.confirmingRemoval = false
+            return
+        }
+        draft = nil
+        selectedRule = nil
+    }
+
+    /// Debounced; SwiftUI restarts it when the open rule, its regex or the data
+    /// changes. An invalid regex starts no search, so the last result stays.
+    private func runDraftSearch() async {
+        guard let pattern = draft?.pattern else { return }
+        try? await Task.sleep(for: .milliseconds(250))
+        if Task.isCancelled { return }
+        guard case .success = PatternRules.compileForPipeline(pattern) else { return }
+        let snapshots = viewModel.transactionsByDateDesc
+        let outcome = await PatternMatcher.search(pattern: pattern, in: snapshots.map(\.details))
+        if Task.isCancelled { return }
+        switch outcome {
+        case .matched(let rows):
+            let search = PatternCandidateSearch(pattern: pattern, snapshots: snapshots, rows: rows)
+            finishedSearch = search
+            tooSlowPattern = nil
+            applyDefaultSide(from: search)
+        case .tooSlow:
+            tooSlowPattern = pattern
+        case .cancelled:
+            return
+        }
+    }
+
+    /// A new rule follows its matches to the busier side until the user picks a
+    /// side or a leaf.
+    private func applyDefaultSide(from search: PatternCandidateSearch) {
+        guard let draft, draft.editingID == nil, !draft.sideTouched, draft.leafID == nil else { return }
+        let debits = search.matchedIDs.filter { search.rowSides[$0] == .expense }.count
+        self.draft?.side = PatternRules.defaultSide(debitCount: debits, creditCount: search.matchedIDs.count - debits)
     }
 
     // MARK: - Matching
