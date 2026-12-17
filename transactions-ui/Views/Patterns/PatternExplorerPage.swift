@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Row date formatter, matching `TransactionCard`: CSV dates are anchored at
-/// 00:00 UTC, so render in UTC to keep the calendar day. Shared with `PatternRuleSheet`.
+/// 00:00 UTC, so render in UTC to keep the calendar day.
 let patternRowDateFormatter: DateFormatter = {
     let fmt = DateFormatter()
     fmt.dateFormat = "MMM d, yyyy"
@@ -10,7 +10,7 @@ let patternRowDateFormatter: DateFormatter = {
 }()
 
 /// `text` in secondary, with each match in bold primary. Zero-width matches
-/// (e.g. `^`) have nothing to paint and are skipped. Shared with `PatternRuleSheet`.
+/// (e.g. `^`) have nothing to paint and are skipped.
 func highlightedMatches(in text: String, ranges: [Range<String.Index>]) -> AttributedString {
     var attributed = AttributedString(text)
     attributed.foregroundColor = .secondary
@@ -64,8 +64,6 @@ struct PatternExplorerPage: View {
     /// The last finished background conflict check (see `runConflictCheck`).
     @State private var conflictState: PatternConflictState?
     @State private var conflictCheckTimedOut = false
-    /// The rule modal, when open (Add as Rule… only).
-    @State private var ruleSheet: PatternRuleSheet.Mode?
     /// The rule open in the Rules card's inline editor.
     @State private var draft: RuleEditorDraft?
     /// The open rule's last finished search. Kept while a newer one is pending,
@@ -120,14 +118,6 @@ struct PatternExplorerPage: View {
         }
         .task(id: DraftSearchKey(placement: draft?.placement, pattern: draft?.pattern, dataVersion: viewModel.dataVersion)) {
             await runDraftSearch()
-        }
-        .sheet(item: $ruleSheet) { mode in
-            PatternRuleSheet(mode: mode, conflictState: currentConflictState,
-                             conflictCheckTimedOut: conflictCheckTimedOut) { saved in
-                query = saved.pattern
-                selectedRule = saved
-            }
-            .environment(viewModel)
         }
     }
 
@@ -218,6 +208,14 @@ struct PatternExplorerPage: View {
         tooSlowPattern = nil
         selectedRule = row.ruleID
         query = row.pattern
+    }
+
+    /// Add as Rule…: a "New rule" draft with the query, at the top of the Rules list.
+    private func openNewRule() {
+        draft = RuleEditorDraft(adding: query)
+        finishedSearch = nil
+        tooSlowPattern = nil
+        selectedRule = nil
     }
 
     private func saveEditor() {
@@ -328,7 +326,7 @@ struct PatternExplorerPage: View {
                 .controlSize(.small)
                 .opacity(isSearching ? 1 : 0)
             PatternsCountLabel(count: results.count, total: viewModel.transactionsByDateDesc.count, noun: "transactions")
-            Button("Add as Rule…") { ruleSheet = .add(pattern: query) }
+            Button("Add as Rule…", action: openNewRule)
                 .buttonStyle(.bordered)
                 .disabled(query.isEmpty || errorMessage != nil)
         }
