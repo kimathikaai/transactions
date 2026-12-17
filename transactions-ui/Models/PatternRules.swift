@@ -57,6 +57,50 @@ struct PatternCheck: Equatable {
     var canSave: Bool { blockers.isEmpty }
 }
 
+/// What a draft rule would do to a group of rows, in the Matches preview's order.
+enum PatternImpactKind: Hashable {
+    /// The draft matches the row and so does another leaf's rule: Update is blocked.
+    case conflict
+    /// The row's rules pick changes to a single leaf.
+    case moves
+    /// The row had a leaf and would end up with none.
+    case uncategorized
+    /// The draft matches the row and its pick stays the same.
+    case unchanged
+    /// Like `unchanged`, but no leaf is chosen yet (or conflicts can't be checked).
+    case matched
+    /// The pick would change, but a manual classification edit hides it.
+    case manual
+
+    var title: String {
+        switch self {
+        case .conflict: "⚠ Conflicts with"
+        case .moves: "Moves to"
+        case .uncategorized: "Becomes Uncategorized"
+        case .unchanged: "Already here"
+        case .matched: "Matched"
+        case .manual: "Manual edits"
+        }
+    }
+}
+
+/// One transaction as the impact preview sees it.
+struct PatternImpactRow: Equatable {
+    let id: String
+    let side: OverlapSide
+    /// Today's rules pick (`transaction.subcategory`), not the effective category.
+    let currentLeafID: String?
+    let hasManualClassification: Bool
+}
+
+/// Rows sharing an outcome. `leafIDs` are the header's pills: the other leaves
+/// for `.conflict`, the destination for `.moves`, none otherwise.
+struct PatternImpactGroup: Hashable {
+    let kind: PatternImpactKind
+    let leafIDs: [String]
+    let rowIDs: [String]
+}
+
 /// Pure decisions behind the Patterns tab's rule editing: same-side patterns
 /// must be mutually exclusive across leaves, so a draft is checked against the
 /// background conflict report rather than any rule order.
@@ -116,15 +160,15 @@ enum PatternRules {
                             conflicts: conflicts, blockers: blockers)
     }
 
-    /// The rule modal's footer line for a blocker; nil for `.invalidRegex`, which
-    /// shows under the regex field instead.
+    /// The rule editor's line for a blocker; nil for `.invalidRegex`, which shows
+    /// under the regex field, and `.conflicts`, which the Matches preview shows.
     static func message(for blocker: PatternBlocker, conflictCheckTimedOut: Bool) -> String? {
         switch blocker {
         case .invalidRegex: nil
         case .noCategory: "Choose a subcategory"
         case .conflictsUnavailable:
             conflictCheckTimedOut ? "Conflict check timed out — can't verify this rule" : "Checking conflicts…"
-        case .conflicts: "Shares transactions with other subcategories' rules — make the patterns exclusive"
+        case .conflicts: nil   // the Matches preview's Conflicts group explains it
         case .sameRegexOnOtherLeaf(let rule): "Already a rule on \(rule.categoryName) · \(rule.subcategoryName)"
         case .duplicateOnLeaf: "Already a rule on this subcategory"
         }
@@ -183,6 +227,74 @@ enum PatternRules {
             .filter { $0.id != rule.id && $0.side == rule.side }
             .flatMap { state.report.matchedRowIDs[$0.id] ?? [] })
         return (state.report.matchedRowIDs[rule.id] ?? []).filter { !matchedElsewhere.contains($0) }.count
+    }
+
+    /// Every rule's match count by identity: rows on its side its regex matches,
+    /// shared rows included; 0 for rules that match nothing or don't compile.
+    static func matchCounts(_ state: PatternConflictState) -> [PatternRuleID: Int] {
+        Dictionary(state.rules.map { ($0.ruleID, state.report.matchedRowIDs[$0.id]?.count ?? 0) },
+                   uniquingKeysWith: { first, _ in first })
+    }
+
+    // MARK: - Impact preview
+
+    /// What saving `draft` would do, grouped for the Matches preview. `draftMatches`
+    /// are the ids (either side) the draft's last finished search matched; `rows`
+    /// are every transaction, newest first. Affected rows are the draft's matches
+    /// on its side plus, when editing, every row the saved rule matches today (so a
+    /// narrowed regex or a side flip shows the rows it would drop). Each affected
+    /// row's new pick comes from the other rules' matches in `state` plus the draft.
+    /// Without `state`, the draft's side matches are one `.matched` group.
+    static func impact(of draft: PatternDraft, draftMatches: [String], editing: PatternRuleID?,
+                       rows: [PatternImpactRow], state: PatternConflictState?) -> [PatternImpactGroup] {
+        let matched = Set(draftMatches)
+        let draftHits = { (row: PatternImpactRow) in row.side == draft.side && matched.contains(row.id) }
+        guard let state else {
+            let ids = rows.filter(draftHits).map(\.id)
+            return ids.isEmpty ? [] : [PatternImpactGroup(kind: .matched, leafIDs: [], rowIDs: ids)]
+        }
+
+        let editingIndex = state.rules.first { $0.ruleID == editing }?.id
+        let editingRows = Set(editingIndex.flatMap { state.report.matchedRowIDs[$0] } ?? [])
+        var leavesByRow: [String: Set<String>] = [:]
+        for rule in state.rules where rule.id != editingIndex {
+            for rowID in state.report.matchedRowIDs[rule.id] ?? [] { leavesByRow[rowID, default: []].insert(rule.leafID) }
+        }
+        let leafOrder = Dictionary(state.rules.map { ($0.leafID, $0.id) }, uniquingKeysWith: min)
+
+        var groups: [PatternImpactGroup] = []
+        for row in rows where draftHits(row) || editingRows.contains(row.id) {
+            guard let (kind, leafIDs) = outcome(of: row, draft: draft, hit: draftHits(row),
+                                                otherLeaves: leavesByRow[row.id] ?? [], leafOrder: leafOrder)
+            else { continue }
+            if let index = groups.firstIndex(where: { $0.kind == kind && $0.leafIDs == leafIDs }) {
+                groups[index] = PatternImpactGroup(kind: kind, leafIDs: leafIDs, rowIDs: groups[index].rowIDs + [row.id])
+            } else {
+                groups.append(PatternImpactGroup(kind: kind, leafIDs: leafIDs, rowIDs: [row.id]))
+            }
+        }
+        let order: [PatternImpactKind] = [.conflict, .moves, .uncategorized, .unchanged, .matched, .manual]
+        // Stable: within a kind, groups keep the order their first row appeared in.
+        return order.flatMap { kind in groups.filter { $0.kind == kind } }
+    }
+
+    /// One affected row's group, or nil when nothing visible happens to it.
+    private static func outcome(of row: PatternImpactRow, draft: PatternDraft, hit: Bool,
+                                otherLeaves: Set<String>, leafOrder: [String: Int]) -> (PatternImpactKind, [String])? {
+        var after = otherLeaves
+        if hit, let leaf = draft.leafID { after.insert(leaf) }
+        if hit, let leaf = draft.leafID, after.count > 1 {
+            let others = after.subtracting([leaf]).sorted { (leafOrder[$0] ?? .max, $0) < (leafOrder[$1] ?? .max, $1) }
+            return (.conflict, others)
+        }
+        let pick = after.count == 1 ? after.first : nil
+        if pick == row.currentLeafID {
+            guard hit else { return nil }
+            return (draft.leafID == nil ? .matched : .unchanged, [])
+        }
+        if row.hasManualClassification { return (.manual, []) }
+        guard let pick else { return (.uncategorized, []) }
+        return (.moves, [pick])
     }
 
     // MARK: - Catalog edits

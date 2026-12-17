@@ -137,6 +137,7 @@ struct PatternRulesTests {
         #expect(PatternRules.message(for: .sameRegexOnOtherLeaf(rule(0, in: cats)), conflictCheckTimedOut: false)
                 == "Already a rule on Food · Cafe")
         #expect(PatternRules.message(for: .invalidRegex("bad"), conflictCheckTimedOut: false) == nil)
+        #expect(PatternRules.message(for: .conflicts, conflictCheckTimedOut: false) == nil)
     }
 
     // MARK: - Conflict state
@@ -214,5 +215,118 @@ struct PatternRulesTests {
                                                   in: catalog(cafe: ["STAR"]))
         #expect(patterns("cafe", ontoExisting) == [])
         #expect(patterns("dining", ontoExisting) == ["STAR"])
+    }
+
+    // MARK: - Impact
+
+    private func impact(_ pattern: String, _ side: OverlapSide = .expense, leaf: String?, matches: [String],
+                        editing: PatternRuleID? = nil, current: [String: String] = [:], manual: Set<String> = [],
+                        state: PatternConflictState?) -> [PatternImpactGroup] {
+        let rows = ["d1", "d2", "d3", "c1"].map {
+            PatternImpactRow(id: $0, side: sides[$0]!, currentLeafID: current[$0], hasManualClassification: manual.contains($0))
+        }
+        return PatternRules.impact(of: PatternDraft(pattern: pattern, side: side, leafID: leaf),
+                                   draftMatches: matches, editing: editing, rows: rows, state: state)
+    }
+
+    @Test("A row another leaf's rule already matches is a conflict, naming that leaf")
+    func impactConflict() {
+        let groups = impact("STARLIGHT", leaf: "cafe", matches: ["d2"], current: ["d2": "dining"],
+                            state: state(catalog(), matched: [1: ["d2"]]))
+        #expect(groups == [PatternImpactGroup(kind: .conflict, leafIDs: ["dining"], rowIDs: ["d2"])])
+    }
+
+    @Test("A conflict outranks a manual edit")
+    func impactConflictBeatsManual() {
+        let groups = impact("STARLIGHT", leaf: "cafe", matches: ["d2"], current: ["d2": "dining"], manual: ["d2"],
+                            state: state(catalog(), matched: [1: ["d2"]]))
+        #expect(groups.map(\.kind) == [.conflict])
+    }
+
+    @Test("Moving a rule to another leaf moves its rows; manual edits are set apart")
+    func impactMoves() {
+        let cats = catalog()
+        let groups = impact("STAR", leaf: "cafe", matches: ["d2", "d3"], editing: rule(1, in: cats).ruleID,
+                            current: ["d2": "dining", "d3": "dining"], manual: ["d2"],
+                            state: state(cats, matched: [1: ["d2", "d3"]]))
+        #expect(groups == [PatternImpactGroup(kind: .moves, leafIDs: ["cafe"], rowIDs: ["d3"]),
+                           PatternImpactGroup(kind: .manual, leafIDs: [], rowIDs: ["d2"])])
+    }
+
+    @Test("Resolving an old conflict moves the row to the other leaf")
+    func impactResolvesConflict() {
+        let cats = catalog()
+        let groups = impact("STAR$", leaf: "dining", matches: ["d2"], editing: rule(1, in: cats).ruleID,
+                            current: ["d2": "dining"], state: state(cats, matched: [0: ["d1"], 1: ["d1", "d2"]]))
+        #expect(groups == [PatternImpactGroup(kind: .moves, leafIDs: ["cafe"], rowIDs: ["d1"]),
+                           PatternImpactGroup(kind: .unchanged, leafIDs: [], rowIDs: ["d2"])])
+    }
+
+    @Test("Narrowing a regex leaves the rows it stops matching Uncategorized")
+    func impactNarrowed() {
+        let cats = catalog()
+        let groups = impact("STARX", leaf: "dining", matches: ["d2"], editing: rule(1, in: cats).ruleID,
+                            current: ["d2": "dining", "d3": "dining"], state: state(cats, matched: [1: ["d2", "d3"]]))
+        #expect(groups == [PatternImpactGroup(kind: .uncategorized, leafIDs: [], rowIDs: ["d3"]),
+                           PatternImpactGroup(kind: .unchanged, leafIDs: [], rowIDs: ["d2"])])
+    }
+
+    @Test("Rows the draft matches on the other side are left out")
+    func impactExcludesWrongSide() {
+        let groups = impact("QUEST", leaf: "sent", matches: ["d1", "c1"], state: state(catalog(), matched: [:]))
+        #expect(groups == [PatternImpactGroup(kind: .moves, leafIDs: ["sent"], rowIDs: ["d1"])])
+    }
+
+    @Test("Flipping a rule's side leaves its old-side rows Uncategorized")
+    func impactSideFlip() {
+        let cats = catalog()
+        let groups = impact("QUESTRADE", .income, leaf: nil, matches: ["d1", "c1"], editing: rule(2, in: cats).ruleID,
+                            current: ["d1": "sent", "c1": "received"], state: state(cats, matched: [2: ["d1"], 3: ["c1"]]))
+        #expect(groups == [PatternImpactGroup(kind: .uncategorized, leafIDs: [], rowIDs: ["d1"]),
+                           PatternImpactGroup(kind: .matched, leafIDs: [], rowIDs: ["c1"])])
+    }
+
+    @Test("Editing one half of a shared transfer regex never touches the other side")
+    func impactSharedTransferTwin() {
+        let cats = catalog()
+        let groups = impact("QUESTRADE INC", leaf: "sent", matches: ["d1", "c1"], editing: rule(2, in: cats).ruleID,
+                            current: ["d1": "sent", "c1": "received"], state: state(cats, matched: [2: ["d1"], 3: ["c1"]]))
+        #expect(groups == [PatternImpactGroup(kind: .unchanged, leafIDs: [], rowIDs: ["d1"])])
+    }
+
+    @Test("Another pattern of the same leaf matching the row is not a conflict")
+    func impactSameLeafOverlap() {
+        let groups = impact("STARB", leaf: "cafe", matches: ["d1"], current: ["d1": "cafe"],
+                            state: state(catalog(), matched: [0: ["d1"]]))
+        #expect(groups == [PatternImpactGroup(kind: .unchanged, leafIDs: [], rowIDs: ["d1"])])
+    }
+
+    @Test("With no leaf chosen, matched rows are just Matched")
+    func impactNoLeaf() {
+        let groups = impact("STAR", leaf: nil, matches: ["d2"], current: ["d2": "dining"],
+                            state: state(catalog(), matched: [1: ["d2"]]))
+        #expect(groups == [PatternImpactGroup(kind: .matched, leafIDs: [], rowIDs: ["d2"])])
+    }
+
+    @Test("Unchanged rows the draft doesn't match are dropped")
+    func impactDropsUnmatchedUnchanged() {
+        let cats = catalog(cafe: ["STARBUCKS", "BUCKS"])   // 0 cafe STARBUCKS, 1 cafe BUCKS, 2 dining STAR
+        let groups = impact("STARBUCKZ", leaf: "cafe", matches: [], editing: rule(0, in: cats).ruleID,
+                            current: ["d1": "cafe"], state: state(cats, matched: [0: ["d1"], 1: ["d1"]]))
+        #expect(groups.isEmpty)
+    }
+
+    @Test("Without a conflict report, the draft's side matches are one Matched group")
+    func impactUnavailableState() {
+        let groups = impact("STAR", leaf: "cafe", matches: ["d1", "c1"], state: nil)
+        #expect(groups == [PatternImpactGroup(kind: .matched, leafIDs: [], rowIDs: ["d1"])])
+    }
+
+    @Test("Match counts cover every rule by identity, 0 for rules that match nothing")
+    func matchCountsByIdentity() {
+        let cats = catalog()
+        let counts = PatternRules.matchCounts(state(cats, matched: [0: ["d1"], 2: ["d1", "d2"]]))
+        #expect(counts == [rule(0, in: cats).ruleID: 1, rule(1, in: cats).ruleID: 0,
+                           rule(2, in: cats).ruleID: 2, rule(3, in: cats).ruleID: 0])
     }
 }
