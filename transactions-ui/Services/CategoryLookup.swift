@@ -67,8 +67,9 @@ enum CategoryLookup {
     }
 
     /// Flattens every leaf's `patterns` into the shape ImportPipeline consumes,
-    /// in the order it tries them: transfer patterns first, then the rest, each
-    /// group in catalog order. Roots contribute nothing. Orphan leaves (parent
+    /// in catalog order (leaf order, then pattern order). The order carries no
+    /// priority: same-side patterns must be mutually exclusive, so the pipeline
+    /// evaluates them all. Roots contribute nothing. Orphan leaves (parent
     /// missing from the catalog) are silently skipped — they surface in the
     /// debug panel as a structural violation.
     static func rules(from categories: [Category])
@@ -84,8 +85,6 @@ enum CategoryLookup {
                 out.append((parent.transactionType, catID, subID, pattern))
             }
         }
-        let isTransfer = { (type: TransactionType) in type == .transfer_in || type == .transfer_out }
-        let ordered = out.filter { isTransfer($0.0) } + out.filter { !isTransfer($0.0) }
-        return ordered.map { (txType: $0.0, category: $0.1, subcategory: $0.2, pattern: $0.3) }
+        return out.map { (txType: $0.0, category: $0.1, subcategory: $0.2, pattern: $0.3) }
     }
 }

@@ -34,6 +34,12 @@ struct CategoryRuleListTests {
         #expect(rows.map(\.id) == Array(0..<rows.count))
     }
 
+    @Test("Rows carry their leaf's id")
+    func rowsCarryLeafID() {
+        let rows = CategoryRuleList.rows(from: catalog)
+        #expect(rows.map(\.leafID) == CategoryLookup.rules(from: catalog).map(\.subcategory.rawValue))
+    }
+
     @Test("Rows carry the root's symbol and color, and both names")
     func rowsCarryRootStyleAndNames() {
         let first = CategoryRuleList.rows(from: catalog).first
@@ -54,6 +60,14 @@ struct CategoryRuleListTests {
         let rows = CategoryRuleList.rows(from: catalog)
         #expect(rows.map(\.pattern) == ["COFFEE", "CAFE\\b", "GLOBEX MART", "MAPLE UNIVERSITY"])
         #expect(!rows.contains { $0.subcategoryName == "Empty" || $0.pattern == "LOST" })
+    }
+
+    @Test("The conflicts-only filter keeps flagged rows and combines with the search")
+    func onlyFlaggedCombinesWithSearch() {
+        let rows = CategoryRuleList.rows(from: catalog)   // COFFEE, CAFE\b, GLOBEX MART, MAPLE UNIVERSITY
+        #expect(CategoryRuleList.filter(rows, searchText: "", onlyRuleIDs: [1, 3]).map(\.pattern) == ["CAFE\\b", "MAPLE UNIVERSITY"])
+        #expect(CategoryRuleList.filter(rows, searchText: "maple", onlyRuleIDs: [1, 3]).map(\.pattern) == ["MAPLE UNIVERSITY"])
+        #expect(CategoryRuleList.filter(rows, searchText: "", onlyRuleIDs: nil).count == 4)
     }
 
     @Test("An empty search keeps every row")

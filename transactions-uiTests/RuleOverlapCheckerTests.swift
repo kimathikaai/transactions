@@ -31,6 +31,15 @@ struct RuleOverlapCheckerTests {
         #expect(result?.invalid == [])
     }
 
+    @Test("Report lists the rows each rule matches")
+    func matchedRowIDsPerRule() async {
+        let result = await report(
+            [rule(0, .expense, "coffee", "CAFE"), rule(1, .expense, "dining", "ROYAL"), rule(2, .income, "refunds", "CAFE")],
+            [row("r1", "CAFE ROYAL", .expense), row("r2", "CAFE", .expense), row("r3", "CAFE", .income)]
+        )
+        #expect(result?.matchedRowIDs == [0: ["r1", "r2"], 1: ["r1"], 2: ["r3"]])
+    }
+
     @Test("Overlaps inside one subcategory are not conflicts")
     func sameSubcategoryOverlapIsIgnored() async {
         let result = await report(

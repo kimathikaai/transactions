@@ -12,7 +12,7 @@ nonisolated enum OverlapSide: Sendable, Equatable {
 }
 
 /// One category pattern. `index` is its position in `CategoryLookup.rules`
-/// (pipeline order, first match wins).
+/// (catalog order; carries no priority).
 nonisolated struct OverlapRule: Sendable, Equatable {
     let index: Int
     let side: OverlapSide
@@ -32,8 +32,8 @@ nonisolated struct InvalidRule: Sendable, Equatable {
     let message: String
 }
 
-/// Rows matched by exactly this set of rules. `ruleIndices` ascend, so the first
-/// is the rule that wins today; `rowIDs` keep input order.
+/// Rows matched by exactly this set of rules. `ruleIndices` ascend for a stable key; `rowIDs` keep input order. These rows are
+/// Uncategorized: the pipeline leaves a row unmatched when two leaves claim it.
 nonisolated struct OverlapGroup: Sendable, Equatable {
     let ruleIndices: [Int]
     let rowIDs: [String]
@@ -42,6 +42,9 @@ nonisolated struct OverlapGroup: Sendable, Equatable {
 nonisolated struct RuleOverlapReport: Sendable, Equatable {
     let invalid: [InvalidRule]
     let groups: [OverlapGroup]
+    /// Rule index → ids of the rows (on the rule's side) it matches, in input
+    /// order. Rules that match nothing are absent.
+    var matchedRowIDs: [Int: [String]] = [:]
 }
 
 nonisolated enum RuleOverlapOutcome: Sendable, Equatable {
@@ -73,6 +76,7 @@ nonisolated enum RuleOverlapChecker {
         let deadline = ContinuousClock.now + budget
         let shouldStop = { Task.isCancelled || ContinuousClock.now >= deadline }
         var rowsByRules: [[Int]: [String]] = [:]
+        var matchedRowIDs: [Int: [String]] = [:]
 
         for row in rows {
             var matched: [OverlapRule] = []
@@ -83,6 +87,7 @@ nonisolated enum RuleOverlapChecker {
                 case .interrupted: return Task.isCancelled ? .cancelled : .timedOut
                 }
             }
+            for rule in matched { matchedRowIDs[rule.index, default: []].append(row.id) }
             if Set(matched.map(\.subcategory)).count >= 2 {
                 rowsByRules[matched.map(\.index).sorted(), default: []].append(row.id)
             }
@@ -95,7 +100,7 @@ nonisolated enum RuleOverlapChecker {
                     ? a.rowIDs.count > b.rowIDs.count
                     : a.ruleIndices.lexicographicallyPrecedes(b.ruleIndices)
             }
-        return .finished(RuleOverlapReport(invalid: invalid, groups: groups))
+        return .finished(RuleOverlapReport(invalid: invalid, groups: groups, matchedRowIDs: matchedRowIDs))
     }
 
     private enum MatchResult { case matched, noMatch, interrupted }

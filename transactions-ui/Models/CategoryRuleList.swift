@@ -3,11 +3,13 @@ import Foundation
 /// One category regex pattern as the Patterns tab's Rules table shows it.
 /// `symbol` and `color` come from the root category, as in the Transactions list.
 struct CategoryRuleRow: Identifiable, Equatable {
-    /// Position in `CategoryLookup.rules` output — the pipeline's first-match-wins
-    /// order. Unique even if two leaves share a pattern.
+    /// Position in `CategoryLookup.rules` output (catalog order, no priority).
+    /// Unique even if two leaves share a pattern.
     let id: Int
     let categoryName: String
     let subcategoryName: String
+    /// The leaf (subcategory) whose `patterns` hold this pattern.
+    let leafID: String
     let symbol: String
     let color: String
     /// The root's type — the only rows the pipeline tries this pattern on.
@@ -17,7 +19,7 @@ struct CategoryRuleRow: Identifiable, Equatable {
 
 /// Builds and filters the Rules table. Rows come straight from
 /// `CategoryLookup.rules`, so they are exactly the rules `ImportPipeline` runs,
-/// in the order it runs them (orphan leaves and pattern-less leaves excluded).
+/// in catalog order (orphan leaves and pattern-less leaves excluded).
 enum CategoryRuleList {
 
     static func rows(from categories: [Category]) -> [CategoryRuleRow] {
@@ -28,6 +30,7 @@ enum CategoryRuleList {
                 id: index,
                 categoryName: root?.displayName ?? rule.category.rawValue,
                 subcategoryName: byID[rule.subcategory.rawValue]?.displayName ?? rule.subcategory.rawValue,
+                leafID: rule.subcategory.rawValue,
                 symbol: root?.symbol ?? "questionmark.circle.fill",
                 color: root?.color ?? "",
                 transactionType: rule.txType,
@@ -40,7 +43,9 @@ enum CategoryRuleList {
     /// appear, ignoring case, in the category name, subcategory name, pattern, or
     /// transaction type ("Expense", "Income", "Transfer In", "Transfer Out").
     /// Same rule as the Transactions search. An empty search keeps every row.
-    static func filter(_ rows: [CategoryRuleRow], searchText: String) -> [CategoryRuleRow] {
+    /// `onlyRuleIDs` (the conflicts-only filter) first narrows to those rule ids.
+    static func filter(_ rows: [CategoryRuleRow], searchText: String, onlyRuleIDs: Set<Int>? = nil) -> [CategoryRuleRow] {
+        let rows = onlyRuleIDs.map { ids in rows.filter { ids.contains($0.id) } } ?? rows
         let terms = searchText.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return rows }
         return rows.filter { row in

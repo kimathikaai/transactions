@@ -1,13 +1,26 @@
 import SwiftUI
 
 /// Row date formatter, matching `TransactionCard`: CSV dates are anchored at
-/// 00:00 UTC, so render in UTC to keep the calendar day.
-private let patternRowDateFormatter: DateFormatter = {
+/// 00:00 UTC, so render in UTC to keep the calendar day. Shared with `PatternRuleSheet`.
+let patternRowDateFormatter: DateFormatter = {
     let fmt = DateFormatter()
     fmt.dateFormat = "MMM d, yyyy"
     fmt.timeZone = TimeZone(identifier: "UTC")
     return fmt
 }()
+
+/// `text` in secondary, with each match in bold primary. Zero-width matches
+/// (e.g. `^`) have nothing to paint and are skipped. Shared with `PatternRuleSheet`.
+func highlightedMatches(in text: String, ranges: [Range<String.Index>]) -> AttributedString {
+    var attributed = AttributedString(text)
+    attributed.foregroundColor = .secondary
+    for range in ranges where !range.isEmpty {
+        guard let attributedRange = Range(range, in: attributed) else { continue }
+        attributed[attributedRange].foregroundColor = .primary
+        attributed[attributedRange].inlinePresentationIntent = .stronglyEmphasized
+    }
+    return attributed
+}
 
 /// One transaction that matched the current pattern, with where it matched.
 private struct PatternMatch: Identifiable {
@@ -38,6 +51,14 @@ struct PatternExplorerPage: View {
     @State private var searchTooSlow = false
     @State private var results: [PatternMatch] = []
     @State private var isSearching = false
+    /// The Rules card's selection: a rule's identity, since the same regex can
+    /// sit on two leaves (shared transfer patterns).
+    @State private var selectedRule: PatternRuleID?
+    /// The last finished background conflict check (see `runConflictCheck`).
+    @State private var conflictState: PatternConflictState?
+    @State private var conflictCheckTimedOut = false
+    /// The rule modal, when open.
+    @State private var ruleSheet: PatternRuleSheet.Mode?
 
     private static let tooSlowMessage = "Pattern too slow — stopped after 2 seconds"
 
@@ -58,15 +79,76 @@ struct PatternExplorerPage: View {
             }
             .frame(maxHeight: .infinity, alignment: .top)
 
-            CategoryRulesCard(activePattern: query, onSelect: { query = $0 })
-                .frame(width: 340)
-                .frame(maxHeight: .infinity, alignment: .top)
+            CategoryRulesCard(
+                selectedRule: selectedRule,
+                conflictState: currentConflictState,
+                flags: conflictState.map(PatternRules.flags) ?? [:],
+                conflictCheckTimedOut: conflictCheckTimedOut,
+                onSelect: { row in
+                    selectedRule = row.ruleID
+                    query = row.pattern
+                },
+                onEdit: { row in ruleSheet = .edit(row) }
+            )
+            .frame(width: 340)
+            .frame(maxHeight: .infinity, alignment: .top)
         }
         .padding(20)
-        .onChange(of: query, initial: true) { applyQuery() }
+        .onChange(of: query, initial: true) {
+            applyQuery()
+            // Typing a different query leaves the selected rule.
+            if let selectedRule, selectedRule.pattern != query { self.selectedRule = nil }
+        }
+        .onChange(of: viewModel.categories) { dropMissingSelection() }
         .task(id: SearchKey(pattern: lastValidPattern, dataVersion: viewModel.dataVersion)) {
             await runSearch()
         }
+        .task(id: viewModel.dataVersion) {
+            await runConflictCheck()
+        }
+        .sheet(item: $ruleSheet) { mode in
+            PatternRuleSheet(mode: mode, conflictState: currentConflictState,
+                             conflictCheckTimedOut: conflictCheckTimedOut) { saved in
+                query = saved.pattern
+                selectedRule = saved
+            }
+            .environment(viewModel)
+        }
+    }
+
+    // MARK: - Conflicts
+
+    /// Runs `RuleOverlapChecker` over every rule and transaction off the main
+    /// thread. SwiftUI restarts it on every data change; until it finishes, the
+    /// previous state stays but `currentConflictState` hides it if the catalog moved on.
+    private func runConflictCheck() async {
+        let rules = CategoryRuleList.rows(from: viewModel.categories)
+        let (overlapRules, overlapRows) = RuleOverlapInputs.make(rules: rules, snapshots: viewModel.transactionsByDateDesc)
+        let outcome = await RuleOverlapChecker.check(rules: overlapRules, rows: overlapRows)
+        if Task.isCancelled { return }   // a newer check has taken over
+        switch outcome {
+        case .finished(let report):
+            conflictState = PatternConflictState(rules: rules, report: report)
+            conflictCheckTimedOut = false
+        case .timedOut:
+            conflictState = nil
+            conflictCheckTimedOut = true
+        case .cancelled:
+            return
+        }
+    }
+
+    /// The conflict state only while it describes the catalog on screen: its rule
+    /// indices are positions in that catalog's rule list.
+    private var currentConflictState: PatternConflictState? {
+        guard let conflictState, conflictState.rules == CategoryRuleList.rows(from: viewModel.categories) else { return nil }
+        return conflictState
+    }
+
+    private func dropMissingSelection() {
+        guard let selectedRule else { return }
+        let exists = viewModel.categories.contains { $0.id == selectedRule.leafID && $0.patterns.contains(selectedRule.pattern) }
+        if !exists { self.selectedRule = nil }
     }
 
     // MARK: - Matching
@@ -108,11 +190,16 @@ struct PatternExplorerPage: View {
     /// layout, so the pill's edge doesn't jump while typing.
     private var header: some View {
         HStack(spacing: 8) {
-            PatternsSearchPill(placeholder: "Enter a regex to match descriptions, e.g. coffee|cafe", text: $query)
+            // Short enough to fit beside Add as Rule…; the tooltip carries the full hint.
+            PatternsSearchPill(placeholder: "Regex, e.g. coffee|cafe", text: $query)
+                .help("Enter a regex to match transaction descriptions, e.g. coffee|cafe")
             ProgressView()
                 .controlSize(.small)
                 .opacity(isSearching ? 1 : 0)
             PatternsCountLabel(count: results.count, total: viewModel.transactionsByDateDesc.count, noun: "transactions")
+            Button("Add as Rule…") { ruleSheet = .add(pattern: query) }
+                .buttonStyle(.bordered)
+                .disabled(query.isEmpty || errorMessage != nil)
         }
     }
 
@@ -198,16 +285,7 @@ private struct PatternMatchRow: View {
         return "\(categoryName) · \(subName)"
     }
 
-    /// Details in secondary, with each match in bold primary. Zero-width
-    /// matches (e.g. `^`) have nothing to paint and are skipped.
     private var highlightedDetails: AttributedString {
-        var text = AttributedString(snapshot.details)
-        text.foregroundColor = .secondary
-        for range in ranges where !range.isEmpty {
-            guard let attributedRange = Range(range, in: text) else { continue }
-            text[attributedRange].foregroundColor = .primary
-            text[attributedRange].inlinePresentationIntent = .stronglyEmphasized
-        }
-        return text
+        highlightedMatches(in: snapshot.details, ranges: ranges)
     }
 }

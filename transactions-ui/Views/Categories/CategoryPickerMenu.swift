@@ -8,19 +8,41 @@ import SwiftUI
 /// instead of a nested `Picker` because SwiftUI does not surface a selection made
 /// inside a nested picker on the collapsed row.
 ///
-/// Used by the transaction modal's Category section (`CategorySection`). Renders as a
+/// Used by the transaction modal's Category section (`CategorySection`), and in
+/// leaves-only mode by the Patterns tab's rule modal (patterns live on leaves, and
+/// one side spans two types, e.g. Expense + Transfer Out). Renders as a
 /// `LabeledContent("Category")` row; the two bindings are the flat category /
 /// subcategory state the caller owns.
 struct CategoryPickerMenu: View {
     @Environment(AppViewModel.self) private var viewModel
 
-    /// The transaction's (effective) type. The menu only offers roots of this
-    /// type; for a transfer type that is the single fixed transfer root (its
-    /// subcategories still selectable), with no "None".
-    let transactionType: TransactionType
+    /// The menu only offers roots of these types. For a transaction that is its
+    /// (effective) type; for a transfer type that is the single fixed transfer root
+    /// (its subcategories still selectable), with no "None".
+    let allowedTypes: Set<TransactionType>
+    /// Only leaves are selectable: no "None" and no bare-root entries.
+    let leavesOnly: Bool
 
     @Binding var selectedCategory: CategoryID?
     @Binding var selectedSubcategory: SubcategoryID?
+
+    /// A transaction's Category row: roots of its type, the bare root selectable.
+    init(transactionType: TransactionType,
+         selectedCategory: Binding<CategoryID?>,
+         selectedSubcategory: Binding<SubcategoryID?>) {
+        self.init(allowedTypes: [transactionType], leavesOnly: false,
+                  selectedCategory: selectedCategory, selectedSubcategory: selectedSubcategory)
+    }
+
+    init(allowedTypes: Set<TransactionType>,
+         leavesOnly: Bool,
+         selectedCategory: Binding<CategoryID?>,
+         selectedSubcategory: Binding<SubcategoryID?>) {
+        self.allowedTypes = allowedTypes
+        self.leavesOnly = leavesOnly
+        self._selectedCategory = selectedCategory
+        self._selectedSubcategory = selectedSubcategory
+    }
 
     /// Root the New Subcategory popover is creating under; non-nil while it's shown.
     @State private var newSubcategoryParent: CategoryID?
@@ -33,7 +55,7 @@ struct CategoryPickerMenu: View {
         LabeledContent("Category") {
             Menu {
                 // A transfer always sits on its fixed root, so it has no "None".
-                if !isTransfer {
+                if !leavesOnly && !isTransfer {
                     categoryButton(title: "None", symbol: nil, choice: .none)
                 }
                 ForEach(sortedRootCategories, id: \.id) { root in
@@ -52,7 +74,7 @@ struct CategoryPickerMenu: View {
     }
 
     private var isTransfer: Bool {
-        transactionType == .transfer_in || transactionType == .transfer_out
+        allowedTypes.contains(.transfer_in) || allowedTypes.contains(.transfer_out)
     }
 
     /// One top-level submenu per root category (leafless roots too, so every root
@@ -62,9 +84,11 @@ struct CategoryPickerMenu: View {
         let leaves = viewModel.leafCategories(under: root.id)
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
         return Menu {
-            categoryButton(title: root.displayName, symbol: root.symbol, choice: .category(rootID))
+            if !leavesOnly {
+                categoryButton(title: root.displayName, symbol: root.symbol, choice: .category(rootID))
+            }
             if !leaves.isEmpty {
-                Divider()
+                if !leavesOnly { Divider() }
                 ForEach(leaves, id: \.id) { leaf in
                     categoryButton(
                         title: leaf.displayName,
@@ -167,8 +191,13 @@ struct CategoryPickerMenu: View {
     }
 
     /// Text shown on the collapsed Category row: the leaf name when a subcategory
-    /// is chosen, otherwise the category name, otherwise "None".
+    /// is chosen, otherwise the category name, otherwise "None" ("Choose…" when
+    /// only leaves are selectable).
     private var categorySelectionLabel: String {
+        if leavesOnly {
+            guard case .subcategory(_, let leaf) = categoryChoiceBinding.wrappedValue else { return "Choose…" }
+            return viewModel.subcategory(id: leaf)?.displayName ?? "Choose…"
+        }
         switch categoryChoiceBinding.wrappedValue {
         case .none:
             return "None"
@@ -187,12 +216,12 @@ struct CategoryPickerMenu: View {
         case subcategory(root: CategoryID, leaf: SubcategoryID)
     }
 
-    /// Root categories of the current transaction type, alphabetized for the
-    /// top-level menu. Filtering by type keeps the transfer roots out of the
-    /// menu for Expense/Income (and vice versa).
+    /// Root categories of the allowed types, alphabetized for the top-level menu.
+    /// Filtering by type keeps the transfer roots out of the menu for
+    /// Expense/Income (and vice versa).
     private var sortedRootCategories: [Category] {
         viewModel.rootCategories()
-            .filter { $0.transactionType == transactionType }
+            .filter { allowedTypes.contains($0.transactionType) }
             .sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
     }
 

@@ -1559,6 +1559,70 @@ final class AppViewModel {
         }
     }
 
+    // MARK: - Pattern rules (Patterns tab)
+    //
+    // Conflict checks (same-side patterns must be mutually exclusive) need the
+    // background overlap report, so they live in the rule modal; these only guard
+    // what makes a catalog invalid on its own.
+
+    /// Appends `pattern` to the leaf's patterns, then reparses everything.
+    @discardableResult
+    func addPattern(_ pattern: String, toLeaf leafID: String) -> Bool {
+        guard validatePatternTarget(pattern, leafID: leafID, replacing: nil) else { return false }
+        return replaceCatalog(PatternRules.adding(pattern, toLeaf: leafID, in: categories))
+    }
+
+    /// Replaces `old` with `pattern` on `leafID`: in place on the same leaf, or
+    /// moved to another leaf, in one catalog write.
+    @discardableResult
+    func updatePattern(_ old: PatternRuleID, to pattern: String, leafID: String) -> Bool {
+        guard categories.first(where: { $0.id == old.leafID })?.patterns.contains(old.pattern) == true else {
+            return patternError(code: 22, "pattern \(old.pattern) not found")
+        }
+        guard validatePatternTarget(pattern, leafID: leafID, replacing: old) else { return false }
+        return replaceCatalog(PatternRules.replacing(old, with: pattern, leafID: leafID, in: categories))
+    }
+
+    @discardableResult
+    func removePattern(_ id: PatternRuleID) -> Bool {
+        replaceCatalog(PatternRules.removing(id, in: categories))
+    }
+
+    /// The pattern compiles and isn't empty, the target is a leaf, and the leaf
+    /// doesn't already hold it (other than as the rule being edited).
+    private func validatePatternTarget(_ pattern: String, leafID: String, replacing old: PatternRuleID?) -> Bool {
+        if case .failure(let error) = PatternRules.compileForPipeline(pattern) {
+            return patternError(code: 20, error.message)
+        }
+        guard let leaf = categories.first(where: { $0.id == leafID }), leaf.isLeaf else {
+            return patternError(code: 21, "\(leafID) is not a subcategory")
+        }
+        if leaf.patterns.contains(pattern), old != PatternRuleID(leafID: leafID, pattern: pattern) {
+            return patternError(code: 23, "\(leaf.displayName) already has the pattern \(pattern)")
+        }
+        return true
+    }
+
+    private func patternError(code: Int, _ message: String) -> Bool {
+        lastSaveError = NSError(domain: "Categories", code: code, userInfo: [NSLocalizedDescriptionKey: message])
+        return false
+    }
+
+    /// Writes the whole catalog atomically, then reparses and refreshes.
+    private func replaceCatalog(_ next: [Category]) -> Bool {
+        do {
+            try categoryStore.replaceAll(next)
+            categories = categoryStore.categories
+            parseAllTransactions()
+            refreshDerivedState()
+            lastSaveError = nil
+            return true
+        } catch {
+            lastSaveError = error
+            return false
+        }
+    }
+
     @discardableResult
     func updateCategoryColor(id: String, color: String) -> Bool {
         guard var record = categories.first(where: { $0.id == id }) else { return false }

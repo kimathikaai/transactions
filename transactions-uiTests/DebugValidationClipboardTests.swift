@@ -82,9 +82,9 @@ struct DebugValidationClipboardTests {
     @Test("ruleOverlapsJSON: invalid patterns, rules with the winner flagged, and transactions")
     func ruleOverlapsJSONIncludesRulesAndTransactions() throws {
         let rules = [
-            CategoryRuleRow(id: 0, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE("),
-            CategoryRuleRow(id: 1, categoryName: "Food", subcategoryName: "Coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE"),
-            CategoryRuleRow(id: 2, categoryName: "Food", subcategoryName: "Dining", symbol: "cup", color: "#000", transactionType: .expense, pattern: "ROYAL"),
+            CategoryRuleRow(id: 0, categoryName: "Food", subcategoryName: "Coffee", leafID: "cat_coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE("),
+            CategoryRuleRow(id: 1, categoryName: "Food", subcategoryName: "Coffee", leafID: "cat_coffee", symbol: "cup", color: "#000", transactionType: .expense, pattern: "CAFE"),
+            CategoryRuleRow(id: 2, categoryName: "Food", subcategoryName: "Dining", leafID: "cat_dining", symbol: "cup", color: "#000", transactionType: .expense, pattern: "ROYAL"),
         ]
         let report = RuleOverlapReport(
             invalid: [InvalidRule(ruleIndex: 0, message: "bad pattern")],
@@ -99,8 +99,8 @@ struct DebugValidationClipboardTests {
         let overlaps = try #require(object["overlaps"] as? [[String: Any]])
         let groupRules = try #require(overlaps.first?["rules"] as? [[String: String]])
         #expect(groupRules == [
-            ["category": "Food · Coffee", "pattern": "CAFE", "wins": "true"],
-            ["category": "Food · Dining", "pattern": "ROYAL", "wins": "false"],
+            ["category": "Food · Coffee", "pattern": "CAFE"],
+            ["category": "Food · Dining", "pattern": "ROYAL"],
         ])
         let groupTransactions = try #require(overlaps.first?["transactions"] as? [[String: String]])
         #expect(groupTransactions == [transactions["r1"]!])

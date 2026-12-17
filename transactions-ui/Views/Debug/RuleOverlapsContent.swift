@@ -40,18 +40,10 @@ struct RuleOverlapsContent: View {
 
     private func runCheck() {
         checkTask?.cancel()
-        let rules = CategoryLookup.rules(from: viewModel.categories)
         let labels = CategoryRuleList.rows(from: viewModel.categories)
         let snapshots = viewModel.transactionsByDateDesc
         let dataVersion = viewModel.dataVersion
-
-        let overlapRules = rules.enumerated().map { index, rule in
-            OverlapRule(index: index, side: side(of: rule.txType), subcategory: rule.subcategory.rawValue, pattern: rule.pattern)
-        }
-        // The parsed amounts, not the edited type: the pipeline picks the side from the debit.
-        let overlapRows = snapshots.map {
-            OverlapRow(id: $0.id, details: $0.details, side: $0.transaction.debit > 0 ? .expense : .income)
-        }
+        let (overlapRules, overlapRows) = RuleOverlapInputs.make(rules: labels, snapshots: snapshots)
 
         isChecking = true
         checkTask = Task {
@@ -62,14 +54,6 @@ struct RuleOverlapsContent: View {
             checkedSnapshots = Dictionary(snapshots.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             checkedDataVersion = dataVersion
             isChecking = false
-        }
-    }
-
-    /// The side whose rows a rule of this type is tried on.
-    private func side(of type: TransactionType) -> OverlapSide {
-        switch type {
-        case .expense, .transfer_out: .expense
-        case .income, .transfer_in: .income
         }
     }
 
@@ -180,15 +164,15 @@ struct RuleOverlapsContent: View {
     private func groupLabel(_ group: OverlapGroup) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 2) {
-                ForEach(Array(group.ruleIndices.enumerated()), id: \.element) { position, index in
+                ForEach(group.ruleIndices, id: \.self) { index in
                     HStack(spacing: 6) {
                         Text(pattern(index)).font(.caption.monospaced())
                         Text(categoryName(index)).font(.caption).foregroundStyle(.secondary)
-                        if position == 0 {
-                            Text("wins").font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                        }
                     }
                 }
+                Text("Uncategorized: matched by more than one subcategory")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
             Text("\(group.rowIDs.count) transaction\(group.rowIDs.count == 1 ? "" : "s")")

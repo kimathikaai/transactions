@@ -69,10 +69,10 @@ struct CategoryLookupTests {
         #expect(sobeys?.txType == expenseType)
     }
 
-    @Test("rules lists transfer patterns first, then the rest in catalog order")
-    func rulesPutTransfersFirst() {
+    @Test("rules lists patterns in catalog order, transfers included")
+    func rulesInCatalogOrder() {
         let rs = CategoryLookup.rules(from: transferFixture())
-        #expect(rs.map(\.subcategory.rawValue) == ["cat_tin_acct", "cat_tout_acct", "cat_gro", "cat_gro", "cat_din"])
+        #expect(rs.map(\.subcategory.rawValue) == ["cat_gro", "cat_gro", "cat_din", "cat_tin_acct", "cat_tout_acct"])
     }
 
     @Test("coerceCategory keeps a subcategory of the matching transfer root")

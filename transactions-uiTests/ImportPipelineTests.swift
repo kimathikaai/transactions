@@ -81,19 +81,23 @@ struct ImportPipelineTests {
             BankRow(date: date("2025-01-05"), details: "INTERNET TRANSFER TO SAVINGS", debit: 500, credit: 0),
             BankRow(date: date("2025-01-06"), details: "INTERNET TRANSFER FROM SAVINGS", debit: 0, credit: 500),
         ]
-        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: transferFixture())
+        // Without Fees, whose TRANSFER pattern would make the debit row a conflict.
+        let catalog = transferFixture().filter { $0.id != "cat_fees" }
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: catalog)
         #expect(txs.map(\.transactionType) == [.transfer_out, .transfer_in])
         #expect(txs.map(\.category?.rawValue) == ["cat_tout", "cat_tin"])
         #expect(txs.map(\.subcategory?.rawValue) == ["cat_tout_acct", "cat_tin_acct"])
     }
 
-    @Test("Transfer patterns win over expense/income patterns wherever they sit in the catalog")
-    func transferPatternsWinFirst() throws {
+    @Test("A transfer pattern and an expense pattern on one debit row conflict")
+    func transferAndExpenseConflict() throws {
         let acct = makeAccount()
+        // Fees' TRANSFER and Sent's INTERNET TRANSFER both claim this debit row.
         let rows = [BankRow(date: date("2025-01-05"), details: "INTERNET TRANSFER", debit: 500, credit: 0)]
         let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: transferFixture())
-        #expect(txs[0].transactionType == .transfer_out)
-        #expect(txs[0].subcategory?.rawValue == "cat_tout_acct")
+        #expect(txs[0].transactionType == .expense)
+        #expect(txs[0].category == nil)
+        #expect(txs[0].subcategory == nil)
     }
 
     @Test("A transfer pattern of the other direction never applies")
@@ -113,13 +117,78 @@ struct ImportPipelineTests {
         #expect(out[0].subcategory?.rawValue == "cat_fees")
     }
 
-    @Test("First matching leaf wins (source order across catalog)")
-    func firstMatchWins() throws {
+    @Test("Two leaves matching one row leave it unmatched")
+    func conflictLeavesRowUnmatched() throws {
         let acct = makeAccount()
-        let cats = fixture()
+        // Cafe's STARBUCKS and Dining's STAR both match.
         let rows = [BankRow(date: date("2025-01-10"), details: "STARBUCKS", debit: 5.00, credit: 0)]
-        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: cats)
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: fixture())
+        #expect(txs[0].transactionType == .expense)
+        #expect(txs[0].category == nil)
+        #expect(txs[0].subcategory == nil)
+    }
+
+    @Test("Classification does not depend on catalog order")
+    func orderIndependent() throws {
+        let acct = makeAccount()
+        let catalog = fixture().filter { $0.id != "cat_dining" }
+        let rows = [BankRow(date: date("2025-01-10"), details: "STARBUCKS", debit: 5.00, credit: 0)]
+        for order in [catalog, catalog.reversed()] {
+            let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: order)
+            #expect(txs[0].subcategory?.rawValue == "cat_cafe")
+        }
+    }
+
+    @Test("Two patterns of the same leaf matching one row are not a conflict")
+    func sameLeafOverlapIsFine() throws {
+        let acct = makeAccount()
+        let catalog = fixture().filter { $0.id != "cat_dining" }.map { c in
+            var c = c
+            if c.id == "cat_cafe" { c.patterns = ["STAR", "STARBUCKS"] }
+            return c
+        }
+        let rows = [BankRow(date: date("2025-01-10"), details: "STARBUCKS", debit: 5.00, credit: 0)]
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: catalog)
         #expect(txs[0].category?.rawValue == "cat_food")
+        #expect(txs[0].subcategory?.rawValue == "cat_cafe")
+    }
+
+    /// `fixture()` without Dining, with Cafe's patterns replaced.
+    private func cafeOnly(_ patterns: [String]) -> [transactions_ui.Category] {
+        fixture().filter { $0.id != "cat_dining" }.map { c in
+            var c = c
+            if c.id == "cat_cafe" { c.patterns = patterns }
+            return c
+        }
+    }
+
+    @Test("An invalid pattern doesn't disable its leaf's other patterns")
+    func invalidSiblingPatternIsSkipped() throws {
+        let acct = makeAccount()
+        let rows = [BankRow(date: date("2025-01-10"), details: "STARBUCKS", debit: 5.00, credit: 0)]
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: cafeOnly(["(", "STARBUCKS"]))
+        #expect(txs[0].subcategory?.rawValue == "cat_cafe")
+    }
+
+    @Test("A pattern that compiles alone but not when joined keeps its leaf working")
+    func unjoinablePatternKeepsLeaf() throws {
+        let acct = makeAccount()
+        // An unterminated \Q quote swallows the joined regex's `)|(?:…`, so the
+        // alternation fails to compile though each pattern compiles alone.
+        let rows = [
+            BankRow(date: date("2025-01-10"), details: "STARBUCKS", debit: 5.00, credit: 0),
+            BankRow(date: date("2025-01-11"), details: "A.B MARKET", debit: 5.00, credit: 0),
+        ]
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: cafeOnly(["\\QA.B", "STARBUCKS"]))
+        #expect(txs.map(\.subcategory?.rawValue) == ["cat_cafe", "cat_cafe"])
+    }
+
+    @Test("A backreference keeps its meaning next to a leaf's other patterns")
+    func backreferenceKeepsItsGroup() throws {
+        let acct = makeAccount()
+        // Joined into one alternation, \1 would refer to ZZ(Z)'s group instead.
+        let rows = [BankRow(date: date("2025-01-10"), details: "AA", debit: 5.00, credit: 0)]
+        let txs = ImportPipeline.makeTransactions(from: rows, accountID: acct.id, categories: cafeOnly(["ZZ(Z)", "(A)\\1"]))
         #expect(txs[0].subcategory?.rawValue == "cat_cafe")
     }
 

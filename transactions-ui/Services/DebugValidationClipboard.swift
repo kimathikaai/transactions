@@ -55,7 +55,7 @@ enum DebugValidationClipboard {
     }
 
     /// The Rule overlaps check as one object: invalid patterns, then each overlap
-    /// group's rules (the first wins today) and transactions. `rules` is indexed by
+    /// group's rules and transactions (Uncategorized: no rule wins). `rules` is indexed by
     /// pipeline position (`CategoryRuleRow.id`); `transactions` maps row id →
     /// `{date, details, amount}`.
     static func ruleOverlapsJSON(
@@ -76,8 +76,8 @@ enum DebugValidationClipboard {
             },
             "overlaps": report.groups.map { group -> [String: Any] in
                 [
-                    "rules": group.ruleIndices.enumerated().map { position, index in
-                        ["category": category(index), "pattern": pattern(index), "wins": position == 0 ? "true" : "false"]
+                    "rules": group.ruleIndices.map { index in
+                        ["category": category(index), "pattern": pattern(index)]
                     },
                     "transactions": group.rowIDs.compactMap { transactions[$0] },
                 ]
