@@ -93,11 +93,12 @@ struct CategoryRulesCard<Editor: View>: View {
 
     /// `flag` is the tooltip of a flagged (conflicting or invalid) rule.
     private func ruleRow(_ row: CategoryRuleRow, flag: String?) -> some View {
-        let isFlagged = flag != nil
         let name = "\(row.categoryName) · \(row.subcategoryName)"
         let isSelected = row.ruleID == selectedRule
-        return HStack(spacing: 4) {
-            Button { onOpen(row) } label: {
+        // The whole row, padding and count included, is the button, so a click
+        // anywhere inside the rounded area opens the editor.
+        return Button { onOpen(row) } label: {
+            HStack(spacing: 4) {
                 // Two lines so both get the full row width: the pattern (the point of
                 // this table) on top, its category in a smaller font underneath.
                 HStack(spacing: 8) {
@@ -121,29 +122,28 @@ struct CategoryRulesCard<Editor: View>: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
 
-            if let count = matchCounts[row.ruleID] {
-                Text("\(count)")
-                    .font(.caption)
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    .help("Matches \(count) transaction\(count == 1 ? "" : "s")")
+                if let count = matchCounts[row.ruleID] {
+                    Text("\(count)")
+                        .font(.caption)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .help(CategoryRuleList.tooltip("Matches \(count) transaction\(count == 1 ? "" : "s")", flag: flag))
+                }
             }
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 6)
-        .background(isSelected ? Color.accentColor.opacity(0.15) : .clear, in: .rect(cornerRadius: 6))
-        .overlay {
-            if isFlagged {
-                RoundedRectangle(cornerRadius: 6).strokeBorder(.red, lineWidth: 1)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 6)
+            .background(isSelected ? Color.accentColor.opacity(0.15) : .clear, in: .rect(cornerRadius: 6))
+            .overlay {
+                if flag != nil {
+                    RoundedRectangle(cornerRadius: 6).strokeBorder(.red, lineWidth: 1)
+                }
             }
+            // The red border is the only marker; the row's tooltip says why.
+            .help(flag ?? "")
+            .contentShape(.rect(cornerRadius: 6))
         }
-        // The red border is the only marker; the row's tooltip says why.
-        .help(flag ?? "")
-        .contentShape(.rect(cornerRadius: 6))
+        .buttonStyle(.plain)
         .hoverHighlight(in: .rect(cornerRadius: 6))
     }
 
